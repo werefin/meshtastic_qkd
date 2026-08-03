@@ -22,3 +22,4 @@ logs/
 /kms_rpi/kms-arm64
 /meshtastic_qkd/qkdkey
 /meshtastic_qkd/meshchat
+.claude/

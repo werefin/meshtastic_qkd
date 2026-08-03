@@ -8,28 +8,19 @@ import (
 	"strings"
 )
 
-// byIDDir holds one symlink per USB serial device, named after the device's
-// own manufacturer/product/serial strings. Unlike /dev/ttyACM0, these names
-// belong to the physical device and survive unplugging, power cycling and
-// re-enumeration in a different order.
+// byIDDir holds one symlink per USB serial device, named after the device
+// itself, so the name survives replugging and re-enumeration
 const byIDDir = "/dev/serial/by-id"
 
-// Node is one discovered Meshtastic radio.
 type Node struct {
-	Path   string // stable /dev/serial/by-id path - use this, not /dev/ttyACMn
-	Serial string // USB serial number, unique per physical board
+	Path   string // stable by-id path, not /dev/ttyACMn
+	Serial string
 }
 
 func (n Node) String() string { return fmt.Sprintf("%s (%s)", n.Serial, n.Path) }
 
-// DiscoverNodes lists attached Wio Tracker nodes, sorted by serial number so
-// the same physical radio always lands in the same position regardless of
-// which order they were plugged in.
-//
-// The kernel hands out ttyACM numbers first-come-first-served, so they track
-// plug order rather than identity: power cycle one node and /dev/ttyACM0 can
-// become /dev/ttyACM2, or worse, silently refer to the *other* radio. Keying
-// off the serial number removes that class of bug entirely.
+// DiscoverNodes lists attached Wio Trackers sorted by serial, so the same
+// radio always lands in the same position whatever order they were plugged in
 func DiscoverNodes() ([]Node, error) {
 	entries, err := os.ReadDir(byIDDir)
 	if err != nil {
@@ -41,8 +32,7 @@ func DiscoverNodes() ([]Node, error) {
 
 	var nodes []Node
 	for _, e := range entries {
-		name := e.Name()
-		// e.g. usb-Seeed_Studio_TRACKER_L1_4C5A0A2C4A3FBACB-if00
+		name := e.Name() // usb-Seeed_Studio_TRACKER_L1_4C5A0A2C4A3FBACB-if00
 		if !strings.Contains(name, "TRACKER_L1") {
 			continue
 		}
@@ -56,8 +46,6 @@ func DiscoverNodes() ([]Node, error) {
 	return nodes, nil
 }
 
-// serialFromByID pulls the serial out of a by-id link name, falling back to
-// the whole name if it doesn't have the expected shape.
 func serialFromByID(name string) string {
 	trimmed := strings.TrimSuffix(name, "-if00")
 	if i := strings.LastIndex(trimmed, "_"); i >= 0 && i+1 < len(trimmed) {
@@ -66,9 +54,8 @@ func serialFromByID(name string) string {
 	return name
 }
 
-// ResolveDevice turns a device flag into a concrete path. "auto" picks the
-// index'th discovered node (0 = first by serial); anything else is used
-// as-is, so an explicit /dev/ttyACM0 or a udev symlink still works.
+// ResolveDevice picks the index'th discovered node when flagValue is "auto",
+// otherwise passes the value through so udev symlinks still work
 func ResolveDevice(flagValue string, index int, want int) (string, error) {
 	if flagValue != "auto" {
 		return flagValue, nil

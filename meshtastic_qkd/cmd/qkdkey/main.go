@@ -1,13 +1,9 @@
-// Command qkdkey takes one key from the skQCI QKD pool and prints it in the
-// form the Meshtastic CLI wants, so you can make a real QKD key the AES-256
-// key protecting the LoRa link between two Wio Trackers.
+// Command qkdkey takes one key from the QKD pool and prints it in the form
+// the Meshtastic CLI wants, so it can become the channel's AES-256 key
 //
-//	go run ./cmd/qkdkey                      # take the next unused key
-//	go run ./cmd/qkdkey -key-id <uuid>       # re-print a key you already used
-//	go run ./cmd/qkdkey -quiet               # print just the base64, for scripts
-//
-// The key is printed to your terminal, which means it lands in your scroll
-// buffer. See the README's note on clearing shell history afterwards.
+//	go run ./cmd/qkdkey                 # next unused key
+//	go run ./cmd/qkdkey -key-id <uuid>  # re-print a key already used
+//	go run ./cmd/qkdkey -env            # shell assignments, for eval
 package main
 
 import (
@@ -22,10 +18,8 @@ import (
 	"qkdmesh/internal/qkdpool"
 )
 
-// resolveDevices turns the -alice/-bob flags into concrete paths, preferring
-// stable /dev/serial/by-id names. /dev/ttyACMn is assigned in plug order and
-// moves when a node is power-cycled, so a command copied from an earlier run
-// can silently target the wrong radio.
+// resolveDevices prefers stable by-id names: /dev/ttyACMn is assigned in plug
+// order and moves on power cycle, so a copied command can hit the wrong radio
 func resolveDevices(alice, bob string) []string {
 	devices := []string{alice, bob}
 
@@ -60,8 +54,7 @@ func main() {
 	devicesOnly := flag.Bool("devices", false, "print only the detected node paths; does not touch the key pool")
 	flag.Parse()
 
-	// Device lookup must not consume a key - it is used by --verify, which
-	// only inspects what the radios already hold.
+	// Must not consume a key: --verify only inspects what the radios hold
 	if *devicesOnly {
 		devices := resolveDevices(*alice, *bob)
 		fmt.Printf("QKD_NODE1=%s\n", devices[0])
@@ -95,13 +88,11 @@ func main() {
 		return
 	}
 
-	// Resolve the node paths up front - both the env output and the printed
-	// commands need them.
+	// Both the env output and the printed commands need these
 	devices := resolveDevices(*alice, *bob)
 
 	if *envOut {
-		// Shell assignments, for: eval $(go run ./cmd/qkdkey -env)
-		// Keeps the key out of your shell history and out of copy-paste.
+		// eval $(go run ./cmd/qkdkey -env) keeps the key out of shell history
 		fmt.Printf("QKD_KEY_ID=%s\n", key.ID)
 		fmt.Printf("QKD_KEY_B64=%s\n", b64)
 		fmt.Printf("QKD_NODE1=%s\n", devices[0])

@@ -1,0 +1,14 @@
+body { font-family: -apple-system, sans-serif; max-width: 720px; margin: 2rem auto; background: #0f172a; color: #e2e8f0; }
+h1 { font-size: 1.3rem; }
+.card { background: #1e293b; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+.label { color: #94a3b8; font-size: 0.85rem; }
+.value { font-size: 1.1rem; font-family: monospace; }
+button { background: #2563eb; color: white; border: none; border-radius: 6px; padding: 0.5rem 1rem; cursor: pointer; }
+button:hover { background: #1d4ed8; }
+input[type=text] { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; border-radius: 6px; padding: 0.5rem; width: 60%; }
+select { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 0.4rem; margin-bottom: 0.5rem; }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+td, th { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid #334155; }
+.spaced { margin-top: 0.5rem; }
+#rotateBtn { margin-top: 0.75rem; }
+#err { color: #f87171; }

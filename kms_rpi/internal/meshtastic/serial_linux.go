@@ -1,13 +1,7 @@
 //go:build linux
 
-// Serial port handling for the Wio Tracker L1 Pro's USB-CDC virtual serial
-// port. Uses only the Go standard library (syscall termios ioctls) so this
-// builds with zero external dependencies on a Raspberry Pi with no package
-// proxy access.
-//
-// Note: the Wio Tracker L1 Pro (nRF52840) exposes a USB-CDC ACM port, so the
-// baud rate set here is mostly a formality (USB CDC ignores real baud), but
-// we set 115200 8N1 for compatibility with anything expecting a real UART.
+// Serial handling for the Wio Tracker's USB-CDC port, standard library only
+// so it builds on a Pi with no module proxy access
 package meshtastic
 
 import (
@@ -18,7 +12,7 @@ import (
 )
 
 // OpenSerial opens a serial device (e.g. /dev/ttyACM0) and puts it into raw
-// 8N1 mode with no flow control, suitable for the Meshtastic stream API.
+// 8N1 mode with no flow control, suitable for the Meshtastic stream API
 func OpenSerial(devicePath string) (*os.File, error) {
 	f, err := os.OpenFile(devicePath, os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -33,7 +27,7 @@ func OpenSerial(devicePath string) (*os.File, error) {
 		return nil, fmt.Errorf("meshtastic: TCGETS on %s: %w", devicePath, err)
 	}
 
-	// Raw mode: no canonical processing, no echo, no signal chars.
+	// Raw mode: no canonical processing, no echo, no signal chars
 	term.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP |
 		syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
 	term.Oflag &^= syscall.OPOST
@@ -41,7 +35,7 @@ func OpenSerial(devicePath string) (*os.File, error) {
 	term.Cflag &^= syscall.CSIZE | syscall.PARENB
 	term.Cflag |= syscall.CS8 | syscall.CLOCAL | syscall.CREAD
 
-	// VMIN/VTIME: return as soon as >=1 byte is available.
+	// VMIN/VTIME: return as soon as >=1 byte is available
 	term.Cc[syscall.VMIN] = 1
 	term.Cc[syscall.VTIME] = 0
 

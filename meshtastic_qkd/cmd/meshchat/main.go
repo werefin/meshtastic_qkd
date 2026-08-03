@@ -1,20 +1,12 @@
-// Command meshchat proves the QKD-keyed link works, end to end, in Go.
+// Command meshchat encrypts a message under a QKD key, sends it over LoRa
+// from one Wio Tracker, receives it on the other and decrypts it
 //
-// It encrypts a message with a key taken from the skQCI QKD pool, sends it
-// over LoRa from one Wio Tracker, receives it on the other, and decrypts it -
-// printing the ciphertext that actually travelled over the air alongside the
-// recovered plaintext.
-//
-//	go run ./cmd/meshchat -key-id <uuid>                 # both radios on this machine
+//	go run ./cmd/meshchat -key-id <uuid>
 //	go run ./cmd/meshchat -mode listen -key-id <uuid>
 //	go run ./cmd/meshchat -mode send   -key-id <uuid> -text "hello"
 //
-// Logging uses the shared format in internal/log: timestamped, levelled
-// lines tagged by operation.
-//
-// Note this is a second, independent layer of AES-256-GCM on top of whatever
-// the Meshtastic channel itself is doing. Use -key-id with the same key you
-// loaded as the channel PSK and both layers are QKD-keyed.
+// This is a second AES-256-GCM layer on top of the Meshtastic channel's own
+// encryption; with the same key loaded as the channel PSK, both are QKD-keyed
 package main
 
 import (
@@ -32,15 +24,15 @@ import (
 	"qkdmesh/internal/qkdpool"
 )
 
-// Local snapshot of the skQCI pool - see cmd/qkdkey/defaults.go.
+// Local snapshot of the skQCI pool - see cmd/qkdkey/defaults.go
 const (
 	defaultCSV     = "keys/qkd_keys.csv"
 	defaultPoolKey = "keys/.pool_key"
 	defaultState   = "state/pool_cursor.json"
 )
 
-// lg is the top-level logger; per-node loggers are derived from it with With
-// so their writes stay serialized against each other.
+// lg is the top-level logger; per-node loggers derive from it with With so
+// their writes stay serialized
 var lg *qkdlog.Logger
 
 type received struct {
@@ -70,8 +62,7 @@ func main() {
 
 	switch *mode {
 	case "demo":
-		// Two distinct nodes, picked by serial number so the same physical
-		// radio is always "alice" no matter what ttyACM number it landed on.
+		// Picked by serial, so the same radio is always node 1
 		runDemo(key, resolve(*alice, 0, 2), resolve(*bob, 1, 2), *text, uint32(*channel), *timeout, *debug)
 	case "send":
 		runSend(key, resolve(*port, 0, 1), *text, uint32(*channel))
@@ -87,7 +78,7 @@ func fatal(tag, format string, args ...any) {
 	os.Exit(1)
 }
 
-// loadKey opens the pool and takes either a named key or the next unused one.
+// loadKey takes either a named key or the next unused one
 func loadKey(csvPath, poolKeyPath, statePath, keyID string) qkdpool.Key {
 	lg.Info(qkdlog.TagPool, "loading QKD key pool from %s", csvPath)
 
@@ -117,8 +108,7 @@ func loadKey(csvPath, poolKeyPath, statePath, keyID string) qkdpool.Key {
 	return key
 }
 
-// resolve turns a device flag into a real path, reporting which physical radio
-// was chosen so the log says what happened rather than leaving you to guess.
+// resolve turns a device flag into a real path, logging which radio was picked
 func resolve(flagValue string, index, want int) string {
 	path, err := mesh.ResolveDevice(flagValue, index, want)
 	if err != nil {
@@ -130,8 +120,7 @@ func resolve(flagValue string, index, want int) string {
 	return path
 }
 
-// nodeID extracts a short, stable identifier for a radio from its device path:
-// the USB serial for by-id paths, the device name otherwise.
+// nodeID is the USB serial for by-id paths, the device name otherwise
 func nodeID(devicePath string) string {
 	base := filepath.Base(devicePath)
 	base = strings.TrimSuffix(base, "-if00")
@@ -141,8 +130,7 @@ func nodeID(devicePath string) string {
 	return base
 }
 
-// runDemo drives both radios from this machine: encrypt, transmit on one,
-// receive and decrypt on the other, and report whether the round trip worked.
+// runDemo drives both radios: transmit on one, receive and decrypt on the other
 func runDemo(key qkdpool.Key, alicePort, bobPort, text string, channel uint32, timeout time.Duration, debug bool) {
 	if alicePort == bobPort {
 		fatal(qkdlog.TagCfg, "-alice and -bob must be different devices (both are %s)", alicePort)
@@ -156,15 +144,11 @@ func runDemo(key qkdpool.Key, alicePort, bobPort, text string, channel uint32, t
 	inbox := make(chan received, 4)
 	go listenFor(bobBridge, key, inbox, "RECEIVER", nodeID(bobPort), debug)
 
-	// The sender's stream MUST be drained too, even though we don't care what
-	// it says. StartClientSession makes the firmware dump its whole config
-	// over serial; if nothing reads it the kernel's tty buffer fills, the
-	// device's USB writes block, and the node stalls before it ever
-	// transmits.
+	// The sender's stream must be drained too: the handshake makes the firmware
+	// dump its config, and an unread tty buffer stalls the node before it sends
 	go listenFor(aliceBridge, key, nil, "SENDER", nodeID(alicePort), debug)
 
-	// Give the receiving node a moment to finish its config download before
-	// the message goes out, so we aren't racing the firmware.
+	// Let the receiver finish its config download so we aren't racing it
 	lg.Info(qkdlog.TagCfg, "waiting 2s for both nodes to finish their config exchange")
 	time.Sleep(2 * time.Second)
 
@@ -188,10 +172,8 @@ func runDemo(key qkdpool.Key, alicePort, bobPort, text string, channel uint32, t
 	waitForMessage(inbox, key, text, timeout)
 }
 
-// waitForMessage blocks until OUR message arrives. Anything else on this port -
-// a stale packet the node had queued from an earlier run, or traffic under a
-// different QKD key - is noise, not a verdict: the node replays what it
-// buffered as soon as a client reconnects.
+// waitForMessage blocks until our message arrives. Stale packets the node
+// replays on reconnect are noise, not a verdict
 func waitForMessage(inbox <-chan received, key qkdpool.Key, want string, timeout time.Duration) {
 	deadline := time.After(timeout)
 	undecryptable, mismatched := 0, 0
@@ -233,8 +215,7 @@ func runSend(key qkdpool.Key, port, text string, channel uint32) {
 	bridge, closePort := openNode(port, channel, "SENDER")
 	defer closePort()
 
-	// Same reason as in runDemo: the config dump has to go somewhere, or the
-	// node blocks on a full serial buffer instead of transmitting.
+	// Same as runDemo: the config dump needs somewhere to go
 	go listenFor(bridge, key, nil, "SENDER", nodeID(port), false)
 
 	blob, err := aesgcm.Encrypt(key.Bytes, []byte(text), []byte(key.ID))
@@ -278,8 +259,7 @@ func runListen(key qkdpool.Key, port string, channel uint32, timeout time.Durati
 	}
 }
 
-// openNode opens a serial port, performs the client handshake, and returns a
-// bridge plus a close function.
+// openNode opens a port, performs the handshake, returns a bridge and closer
 func openNode(device string, channel uint32, role string) (*mesh.Bridge, func()) {
 	id := nodeID(device)
 	lg.Info(qkdlog.TagCfg, "%s: opening serial port %s", role, device)
@@ -291,7 +271,7 @@ func openNode(device string, channel uint32, role string) (*mesh.Bridge, func())
 
 	bridge := mesh.NewBridge(f, mesh.Config{Channel: channel})
 
-	// Without this the firmware never streams anything back to us.
+	// Without this the firmware never streams anything back
 	nonce := uint32(time.Now().UnixNano())
 	if err := bridge.StartClientSession(nonce); err != nil {
 		f.Close()
@@ -305,8 +285,7 @@ func openNode(device string, channel uint32, role string) (*mesh.Bridge, func())
 	}
 }
 
-// listenFor reads packets on our private port and decrypts them under the QKD
-// key, forwarding each result to inbox. A nil inbox means drain-only.
+// listenFor decrypts packets on our port into inbox; a nil inbox drains only
 func listenFor(bridge *mesh.Bridge, key qkdpool.Key, inbox chan<- received, role, id string, debug bool) {
 	nl := lg.With(role, id)
 
@@ -331,9 +310,8 @@ func listenFor(bridge *mesh.Bridge, key qkdpool.Key, inbox chan<- received, role
 			nl.Info(qkdlog.TagCrypto, "decrypted %d bytes under key_ID %s, GCM tag verified", len(plaintext), key.ID)
 		}
 		if inbox == nil {
-			// Drain-only listener. Never block here: a full channel would stop
-			// this loop reading the serial port, which is the very stall this
-			// listener exists to prevent.
+			// Never block: a full channel would stop this loop reading the port,
+			// which is the stall this listener exists to prevent
 			return
 		}
 		inbox <- received{plaintext: plaintext, err: err}

@@ -8,11 +8,7 @@ import (
 )
 
 // Session manages the get_channel/set_channel admin handshake against one
-// locally-connected Meshtastic node. It's fed by the same ReceiveLoop that
-// already handles ciphertext traffic - HandleOtherFrame and HandlePacket
-// are meant to be called from main's dispatcher callbacks, correlating
-// request/response via small buffered channels rather than taking over
-// the serial port's read side (which ReceiveLoop already owns).
+// locally-connected Meshtastic node
 type Session struct {
 	bridge      *meshtastic.Bridge
 	nodeNumCh   chan uint32
@@ -29,9 +25,8 @@ func NewSession(bridge *meshtastic.Bridge) *Session {
 	}
 }
 
-// HandleOtherFrame should be called from ReceiveLoop's onOtherFrame
-// callback with every frame that wasn't a decodable Data packet. It
-// extracts MyNodeInfo if present; harmless no-op otherwise.
+// HandleOtherFrame should be called from ReceiveLoop's onOtherFrame callback
+// with every frame that wasn't a decodable Data packet
 func (s *Session) HandleOtherFrame(frame []byte) {
 	if nodeNum, ok := ParseMyNodeInfo(frame); ok {
 		select {
@@ -42,9 +37,7 @@ func (s *Session) HandleOtherFrame(frame []byte) {
 }
 
 // HandlePacket should be called from ReceiveLoop's onPacket callback for
-// every packet. It returns true if the packet was an admin-port response
-// (and has been consumed by this session), false otherwise so the caller
-// can go on to handle it as ciphertext/other traffic.
+// every packet
 func (s *Session) HandlePacket(portNum uint64, payload []byte) bool {
 	if portNum != PortNumAdmin {
 		return false
@@ -56,14 +49,8 @@ func (s *Session) HandlePacket(portNum uint64, payload []byte) bool {
 	return true
 }
 
-// PushChannelPSK runs the full handshake and installs psk (16 or 32 bytes)
-// as the given channel's pre-shared key: want_config (to learn our own
-// node number, if not already known) -> get_channel_request (to obtain a
-// fresh session_passkey) -> set_channel with that key and the new psk.
-//
-// This talks to the SAME node this bridge's serial port is already
-// connected to - i.e. it reconfigures the locally-attached Wio Tracker,
-// not a remote one.
+// PushChannelPSK runs the full handshake and installs psk (16 or 32 bytes) as
+// the given channel's pre-shared key: want_config (to learn our own node
 func (s *Session) PushChannelPSK(channelIndex uint32, psk []byte, channelName string, timeout time.Duration) error {
 	nodeNum, err := s.ensureNodeNum(timeout)
 	if err != nil {
@@ -92,10 +79,7 @@ func (s *Session) PushChannelPSK(channelIndex uint32, psk []byte, channelName st
 	}
 
 	// Meshtastic firmware doesn't reliably ack set_channel with a distinct
-	// confirmation message in all versions, so we don't block waiting for
-	// one here. The channel resyncs on the node's own schedule; a
-	// subsequent get_channel_request (e.g. next rotation) will show the
-	// new psk if you want to verify it took effect.
+	// confirmation message in all versions, so we don't block waiting for one
 	return nil
 }
 
@@ -132,8 +116,7 @@ func (s *Session) waitForChannelResponse(channelIndex uint32, timeout time.Durat
 				return resp, nil
 			}
 			// Some other admin response arrived first (rare on serial, but
-			// possible if something else on this link uses ADMIN_APP) -
-			// keep waiting for the one we asked for.
+			// possible if something else on this link uses ADMIN_APP) - keep
 		case <-deadline:
 			return AdminResponse{}, fmt.Errorf("timed out waiting for get_channel_response for channel %d", channelIndex)
 		}

@@ -9,11 +9,8 @@ import (
 	"unsafe"
 )
 
-// OpenSerial opens the Wio Tracker's USB-CDC port and puts it in raw 8N1
-// mode. The baud rate is a formality over USB CDC - the firmware ignores it -
-// but 115200 is set anyway for anything expecting a real UART.
-//
-// Only one process may hold the port: close the Meshtastic CLI or app first.
+// OpenSerial opens the USB-CDC port in raw 8N1. Baud is a formality over CDC
+// but is set anyway. Only one process may hold the port at a time
 func OpenSerial(devicePath string) (*os.File, error) {
 	f, err := os.OpenFile(devicePath, os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -29,7 +26,7 @@ func OpenSerial(devicePath string) (*os.File, error) {
 		return nil, fmt.Errorf("mesh: TCGETS on %s: %w", devicePath, err)
 	}
 
-	// Raw mode: no canonical line processing, no echo, no signal characters.
+	// Raw mode: no canonical processing, no echo, no signal characters
 	term.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP |
 		syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
 	term.Oflag &^= syscall.OPOST

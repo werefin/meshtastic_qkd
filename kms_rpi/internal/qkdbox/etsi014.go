@@ -1,16 +1,5 @@
-// Package qkdbox implements a client for the ETSI GS QKD 014 REST API, which
-// is what the QKD box's KMS exposes for key retrieval.
-//
-// Two roles per key:
-//   - MASTER SAE:  GET {base}/{slave_SAE_ID}/enc_keys   -> new key + key_ID
-//     The key_ID must then travel to the peer over the existing classical
-//     control channel so it can fetch the identical key.
-//   - SLAVE SAE:   GET {base}/{master_SAE_ID}/dec_keys?key_ID=<id>
-//
-// Auth: assumed mutual TLS (client cert+key, verified against the KMS's CA),
-// which matches the QKD box cert setup already in use (generate_certs.sh /
-// deploy_group.sh, EC/ECDSA P-256). If your deployment uses a different
-// auth scheme, only NewClient needs to change.
+// Package qkdbox implements a client for the ETSI GS QKD 014 REST API, which is
+// what the QKD box's KMS exposes for key retrieval
 package qkdbox
 
 import (
@@ -30,7 +19,7 @@ type Key struct {
 	KeyB64 string `json:"key"`
 }
 
-// Bytes decodes the base64 key material.
+// Bytes decodes the base64 key material
 func (k Key) Bytes() ([]byte, error) {
 	return base64.StdEncoding.DecodeString(k.KeyB64)
 }
@@ -95,9 +84,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}, nil
 }
 
-// GetNewKey calls enc_keys as the MASTER SAE and returns a fresh key.
-// The returned Key.KeyID must be sent to the peer over your existing
-// control channel before it can call GetKeyByID with the same ID.
+// GetNewKey calls enc_keys as the MASTER SAE and returns a fresh key
 func (c *Client) GetNewKey(numberOfKeys int) (Key, error) {
 	u := fmt.Sprintf("%s/%s/enc_keys", c.baseURL, url.PathEscape(c.remoteSAEID))
 	if numberOfKeys < 1 {
@@ -115,7 +102,7 @@ func (c *Client) GetNewKey(numberOfKeys int) (Key, error) {
 }
 
 // GetKeyByID calls dec_keys as the SLAVE SAE, given a key_ID received
-// out-of-band from the master.
+// out-of-band from the master
 func (c *Client) GetKeyByID(keyID string) (Key, error) {
 	u := fmt.Sprintf("%s/%s/dec_keys?key_ID=%s",
 		c.baseURL, url.PathEscape(c.remoteSAEID), url.QueryEscape(keyID))

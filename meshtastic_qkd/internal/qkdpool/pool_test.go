@@ -10,9 +10,8 @@ import (
 	"testing"
 )
 
-// wrap reproduces skQCI's _wrap_key: AES-256-GCM over the key's base64 text,
-// stored as "enc:" + base64(nonce || ciphertext || tag). aad is the row's
-// key_ID in current skQCI, and empty in pools written before that binding.
+// wrap reproduces skQCI's _wrap_key. aad is the row's key_ID in current
+// skQCI, and empty in pools written before that binding existed
 func wrap(t *testing.T, poolKey []byte, keyB64, aad string) string {
 	t.Helper()
 
@@ -39,7 +38,7 @@ func wrap(t *testing.T, poolKey []byte, keyB64, aad string) string {
 }
 
 // writePool builds a synthetic skQCI pool on disk and returns the directory
-// plus the raw keys it contains, in row order.
+// plus the raw keys it contains, in row order
 func writePool(t *testing.T, aad bool) (dir string, poolKey []byte, want [][]byte) {
 	t.Helper()
 	dir = t.TempDir()
@@ -89,7 +88,7 @@ func load(t *testing.T, dir string) *Pool {
 }
 
 // Both wrapping generations must unwrap: current skQCI binds the AAD to the
-// key_ID, older pools used none.
+// key_ID, older pools used none
 func TestUnwrapBothWrappingGenerations(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -122,7 +121,7 @@ func TestUnwrapBothWrappingGenerations(t *testing.T) {
 }
 
 // The cursor must survive a restart, or a rerun would hand out a key that has
-// already been used.
+// already been used
 func TestCursorPersistsAcrossReload(t *testing.T) {
 	dir, _, want := writePool(t, true)
 
@@ -151,7 +150,7 @@ func TestCursorPersistsAcrossReload(t *testing.T) {
 	}
 }
 
-// ByID is how both sides land on the same key without consuming anything.
+// ByID is how both sides land on the same key without consuming anything
 func TestByIDDoesNotConsume(t *testing.T) {
 	dir, _, want := writePool(t, true)
 	p := load(t, dir)
@@ -173,7 +172,7 @@ func TestByIDDoesNotConsume(t *testing.T) {
 	}
 }
 
-// A pool key from a different machine must fail loudly, not yield garbage.
+// A pool key from a different machine must fail loudly, not yield garbage
 func TestWrongPoolKeyFails(t *testing.T) {
 	dir, _, _ := writePool(t, true)
 

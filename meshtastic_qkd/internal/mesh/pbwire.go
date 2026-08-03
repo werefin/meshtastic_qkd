@@ -1,8 +1,5 @@
-// Minimal protobuf wire-format encoder/decoder - just enough for the handful
-// of Meshtastic messages this starter needs, with no external dependencies so
-// it builds on a Pi with no module proxy access.
-//
-// Wire types used here: 0 = varint, 2 = length-delimited, 5 = fixed32.
+// Minimal protobuf wire format - enough for the few Meshtastic messages used
+// here, with no dependencies. Wire types: 0 varint, 2 bytes, 5 fixed32
 package mesh
 
 import (
@@ -16,9 +13,7 @@ const (
 	wireFixed32 = 5
 )
 
-// ---------------------------------------------------------------------
 // Writing
-// ---------------------------------------------------------------------
 
 type writer struct{ buf []byte }
 
@@ -54,9 +49,7 @@ func (w *writer) fixed32Field(field int, v uint32) {
 
 func (w *writer) bytes() []byte { return w.buf }
 
-// ---------------------------------------------------------------------
 // Parsing
-// ---------------------------------------------------------------------
 
 type field struct {
 	Number   int
@@ -65,9 +58,8 @@ type field struct {
 	Raw      []byte // set for wire type 2
 }
 
-// parse walks a protobuf message and returns its top-level fields. Unknown
-// fields are returned like any other rather than being an error, which is
-// what lets this ignore the parts of Meshtastic's messages it doesn't model.
+// parse returns a message's top-level fields. Unknown fields come back like
+// any other, so unmodelled parts of Meshtastic's messages are simply ignored
 func parse(buf []byte) ([]field, error) {
 	var fields []field
 

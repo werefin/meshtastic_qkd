@@ -1,8 +1,5 @@
-// Package keystore manages the currently-active symmetric key, keeps a
-// short rotation history in memory for the dashboard, and persists just
-// enough state to disk so a restart doesn't lose track of the active
-// key_ID (the raw key material itself is re-fetched from the QKD KMS on
-// restart rather than trusted from disk, for safety).
+// Package keystore holds the active symmetric key, a short rotation history
+// for the dashboard, and enough state to survive a restart
 package keystore
 
 import (
@@ -49,7 +46,7 @@ func New(persistPath string, maxHistory int) *Store {
 	}
 }
 
-// SetActive installs a new active key, pushing the previous one into history.
+// SetActive installs a new active key, pushing the previous one into history
 func (s *Store) SetActive(keyID string, key []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -71,7 +68,7 @@ func (s *Store) SetActive(keyID string, key []byte) {
 	_ = s.persist() // best-effort; a failed write shouldn't block rotation
 }
 
-// Active returns the current active key, or an error if none is set yet.
+// Active returns the current active key, or an error if none is set yet
 func (s *Store) Active() (ActiveKey, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -81,7 +78,7 @@ func (s *Store) Active() (ActiveKey, error) {
 	return *s.active, nil
 }
 
-// History returns a copy of the rotation history, most recent last.
+// History returns a copy of the rotation history, most recent last
 func (s *Store) History() []HistoryEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -90,7 +87,7 @@ func (s *Store) History() []HistoryEntry {
 	return out
 }
 
-// Age returns how long the active key has been in service.
+// Age returns how long the active key has been in service
 func (s *Store) Age() (time.Duration, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

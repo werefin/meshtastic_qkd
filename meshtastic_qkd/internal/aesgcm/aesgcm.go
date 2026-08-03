@@ -1,11 +1,5 @@
-// Package aesgcm is the message encryption layer: AES-256-GCM with the QKD
-// key, producing nonce || ciphertext || tag.
-//
-// GCM gives both confidentiality and authenticity, so a modified packet is
-// rejected rather than decrypted into garbage. The key_ID is passed as
-// additional authenticated data, which binds each message to the specific
-// QKD key it was encrypted under - a message cannot be replayed under a
-// different key without the tag check failing.
+// Package aesgcm encrypts messages under the QKD key, producing
+// nonce || ciphertext || tag. The key_ID is passed as AAD
 package aesgcm
 
 import (
@@ -16,7 +10,7 @@ import (
 	"io"
 )
 
-// Encrypt returns nonce || ciphertext || tag. key must be exactly 32 bytes.
+// Encrypt returns nonce || ciphertext || tag. key must be exactly 32 bytes
 func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -28,12 +22,12 @@ func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
 		return nil, fmt.Errorf("aesgcm: generating nonce: %w", err)
 	}
 
-	// Seal appends to nonce, so the result is nonce || ciphertext || tag.
+	// Seal appends to nonce, giving nonce || ciphertext || tag
 	return gcm.Seal(nonce, nonce, plaintext, aad), nil
 }
 
-// Decrypt reverses Encrypt. It returns an error - never partial plaintext -
-// if the tag check fails, which is what makes tampering detectable.
+// Decrypt returns an error rather than partial plaintext if the tag check
+// fails, which is what makes tampering detectable
 func Decrypt(key, blob, aad []byte) ([]byte, error) {
 	gcm, err := newGCM(key)
 	if err != nil {

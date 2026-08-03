@@ -1,5 +1,5 @@
-// Package api exposes the KMS's status, rotation history, audit log, and a
-// manual rotate/send-test-message action over HTTP, for the dashboard.
+// Package api exposes status, rotation history, the audit log and manual
+// rotate/send actions over HTTP for the dashboard
 package api
 
 import (
@@ -15,13 +15,13 @@ import (
 )
 
 // Rotator is implemented by main's rotation logic so the HTTP layer doesn't
-// need to know about the ETSI 014 client or the mesh bridge directly.
+// need to know about the ETSI 014 client or the mesh bridge directly
 type Rotator interface {
 	RotateNow() error
 }
 
 // Messenger sends a plaintext test message through the encrypt+mesh pipeline
-// over the named link ("alice" or "bob" - i.e. which Wio Tracker it goes out on).
+// over the named link ("alice" or "bob" - i.e. which Wio Tracker it goes out on)
 type Messenger interface {
 	SendTestMessage(link string, text string) error
 }
@@ -41,8 +41,8 @@ func New(store *keystore.Store, audit *auditlog.Logger, rotator Rotator, messeng
 	return &Server{store: store, audit: audit, rotator: rotator, messenger: messenger}
 }
 
-// NoteReceived records the most recent decrypted message for the dashboard.
-// Called by main's receive-loop handler.
+// NoteReceived records the most recent decrypted message for the dashboard
+// Called by main's receive-loop handler
 func (s *Server) NoteReceived(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1,5 +1,5 @@
-// Package cryptoutil wraps AES-256-GCM so the rest of the KMS never has to
-// touch nonce handling or cipher setup directly.
+// Package cryptoutil wraps AES-256-GCM so the rest of the KMS never touches
+// nonce handling or cipher setup
 package cryptoutil
 
 import (
@@ -12,7 +12,7 @@ import (
 )
 
 // Encrypt seals plaintext under the given 32-byte key. The returned blob is
-// nonce||ciphertext||tag, which is what Decrypt expects back.
+// nonce||ciphertext||tag, which is what Decrypt expects back
 func Encrypt(key, plaintext, additionalData []byte) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("cryptoutil: key must be 32 bytes (AES-256), got %d", len(key))
@@ -36,7 +36,7 @@ func Encrypt(key, plaintext, additionalData []byte) ([]byte, error) {
 	return out, nil
 }
 
-// Decrypt reverses Encrypt. blob must be nonce||ciphertext||tag as produced above.
+// Decrypt reverses Encrypt. blob must be nonce||ciphertext||tag as produced above
 func Decrypt(key, blob, additionalData []byte) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("cryptoutil: key must be 32 bytes (AES-256), got %d", len(key))

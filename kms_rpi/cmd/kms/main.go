@@ -1,18 +1,5 @@
-// Command kms is the single Raspberry Pi Key Management System for the
-// QKD-secured Meshtastic demonstrator. One process holds BOTH SAE
-// identities (Alice and Bob), talks to both QKD box endpoints over
-// ETSI GS QKD 014, and drives both Wio Tracker L1 Pro nodes over USB
-// serial - one per side of the link.
-//
-// Because a single process already knows both sides' keys the moment it
-// fetches one (enc_keys on Alice's SAE, then dec_keys on Bob's SAE to
-// confirm it's the same key), there's no need to announce key_IDs over
-// the mesh itself.
-//
-// Optionally (push_psk_to_channel: true in config), each new key is ALSO
-// pushed directly into the Meshtastic channel's PSK via the AdminMessage
-// get/set-channel handshake - so the mesh's own encryption uses the QKD
-// key, not just the software AES-GCM layer over PortNumCiphertext.
+// Command kms holds both SAE identities, talks to both QKD endpoints over
+// ETSI GS QKD 014, and drives both Wio Tracker nodes over USB serial
 package main
 
 import (
@@ -78,9 +65,8 @@ func main() {
 		Channel: cfg.Bob.Meshtastic.Channel,
 	})
 
-	// Both nodes need the client handshake before the firmware will stream
-	// anything back to us. Without it the KMS transmits fine but never
-	// receives a single packet - confirmed against real Wio Tracker hardware.
+	// Without the handshake the firmware streams nothing back: the KMS would
+	// transmit fine but never receive a packet
 	for _, link := range []struct {
 		name   string
 		bridge *meshtastic.Bridge
@@ -145,9 +131,8 @@ func main() {
 func buildKeySources(cfg config.Config) (alice, bob qkdbox.KeySource, err error) {
 	switch cfg.QKDSource {
 	case "csv":
-		// Single shared CSV: Alice consumes rows sequentially via
-		// GetNewKey, Bob looks the same key up by ID via GetKeyByID -
-		// both against the SAME loaded instance.
+		// Single shared CSV: Alice consumes rows sequentially via GetNewKey,
+		// Bob looks the same key up by ID via GetKeyByID - both against the
 		src, err := qkdbox.LoadCSVKeySource(qkdbox.CSVConfig{
 			Path:           cfg.CSV.Path,
 			Encoding:       cfg.CSV.Encoding,
@@ -232,7 +217,7 @@ func (a *application) RotateNow() error {
 	_ = a.audit.Log("key_rotation", fmt.Sprintf("new active key_id=%s (confirmed on both alice+bob)", key.KeyID))
 
 	// Experimental: also push the key as the Meshtastic channel's PSK on
-	// whichever side(s) have push_psk_to_channel enabled in config.
+	// whichever side(s) have push_psk_to_channel enabled in config
 	if a.cfg.Alice.Meshtastic.PushPSKToChannel {
 		a.pushChannelPSK("alice", a.aliceAdmin, a.cfg.Alice.Meshtastic, keyBytes)
 	}

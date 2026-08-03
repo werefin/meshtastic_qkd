@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// asFromRadio re-wraps an encoded MeshPacket as a FromRadio message, so a
-// packet we encoded for transmission can be fed back through the receive
-// path. ToRadio.packet is field 1; FromRadio.packet is field 2.
+// asFromRadio re-wraps a MeshPacket as FromRadio, so a packet encoded for
+// transmission can be fed back through the receive path
 func asFromRadio(meshPacket []byte) []byte {
 	w := newWriter()
 	w.bytesField(2, meshPacket)
@@ -15,7 +14,7 @@ func asFromRadio(meshPacket []byte) []byte {
 }
 
 // TestSendReceiveRoundTrip runs a payload through the full encode path and
-// back out the decode path: Data -> MeshPacket -> frame -> FromRadio -> Data.
+// back out the decode path: Data -> MeshPacket -> frame -> FromRadio -> Data
 func TestSendReceiveRoundTrip(t *testing.T) {
 	payload := []byte{0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01}
 
@@ -25,7 +24,7 @@ func TestSendReceiveRoundTrip(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	// Unwrap the stream frame the bridge wrote.
+	// Unwrap the stream frame the bridge wrote
 	fr := newFrameReader(bytes.NewReader(wire.Bytes()))
 	toRadio, err := fr.readFrame()
 	if err != nil {
@@ -54,7 +53,7 @@ func TestSendReceiveRoundTrip(t *testing.T) {
 }
 
 // The firmware interleaves plain-text debug logging with framed packets on
-// the same port, so the reader must skip it rather than desync.
+// the same port, so the reader must skip it rather than desync
 func TestFrameReaderSkipsDebugOutput(t *testing.T) {
 	var wire bytes.Buffer
 	wire.WriteString("INFO | Radio init complete\n")
@@ -72,7 +71,7 @@ func TestFrameReaderSkipsDebugOutput(t *testing.T) {
 }
 
 // StartClientSession must emit ToRadio.want_config_id (field 3) - without it
-// the firmware never streams FromRadio packets back to us.
+// the firmware never streams FromRadio packets back to us
 func TestStartClientSessionSendsWantConfig(t *testing.T) {
 	var wire bytes.Buffer
 	bridge := NewBridge(&wire, Config{})
@@ -97,9 +96,8 @@ func TestStartClientSessionSendsWantConfig(t *testing.T) {
 	}
 }
 
-// Every outgoing packet must carry a non-zero id and a hop_limit, matching
-// what the reference Python client sends. A packet missing them is accepted
-// by the firmware but does not behave like normal client traffic.
+// Every outgoing packet must carry a non-zero id and a hop_limit; without
+// them the firmware accepts the packet but it behaves unlike client traffic
 func TestSentPacketsCarryIDAndHopLimit(t *testing.T) {
 	var wire bytes.Buffer
 	bridge := NewBridge(&wire, Config{})
@@ -153,7 +151,7 @@ func TestSentPacketsCarryIDAndHopLimit(t *testing.T) {
 }
 
 // Packets encrypted under a channel key we don't hold arrive as MeshPacket
-// field 5 rather than a decoded Data, and must simply be ignored.
+// field 5 rather than a decoded Data, and must simply be ignored
 func TestEncryptedPacketIsIgnored(t *testing.T) {
 	inner := newWriter()
 	inner.fixed32Field(2, BroadcastAddr)          // MeshPacket.to

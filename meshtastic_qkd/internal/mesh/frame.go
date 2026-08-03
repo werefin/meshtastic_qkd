@@ -6,20 +6,15 @@ import (
 	"io"
 )
 
-// Meshtastic serial stream framing, per meshtastic/firmware's StreamAPI.cpp:
-//
-//	byte 0:      START1 = 0x94
-//	byte 1:      START2 = 0xC3
-//	byte 2:      payload length, MSB
-//	byte 3:      payload length, LSB
-//	bytes 4..n:  protobuf payload (ToRadio when writing, FromRadio when reading)
+// Stream framing per the firmware's StreamAPI.cpp:
+// 0x94 0xC3 <len MSB> <len LSB> <protobuf payload>
 const (
 	start1         = 0x94
 	start2         = 0xC3
 	maxPayloadSize = 512
 )
 
-// writeFrame wraps a protobuf payload in the stream header and writes it.
+// writeFrame wraps a protobuf payload in the stream header
 func writeFrame(w io.Writer, payload []byte) error {
 	if len(payload) > maxPayloadSize {
 		return fmt.Errorf("mesh: payload of %d bytes exceeds the %d-byte maximum",
@@ -35,9 +30,8 @@ func writeFrame(w io.Writer, payload []byte) error {
 	return nil
 }
 
-// frameReader resyncs on START1/START2 and yields one payload per frame,
-// skipping the plain-text debug logging the firmware interleaves on the same
-// port. That tolerance is deliberate: the device really does emit both.
+// frameReader resyncs on START1/START2, skipping the plain-text debug logging
+// the firmware interleaves on the same port
 type frameReader struct{ r *bufio.Reader }
 
 func newFrameReader(r io.Reader) *frameReader {

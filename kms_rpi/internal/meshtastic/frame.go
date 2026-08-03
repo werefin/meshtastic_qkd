@@ -6,17 +6,8 @@ import (
 	"io"
 )
 
-// Meshtastic serial stream framing, confirmed against
-// meshtastic/firmware src/mesh/StreamAPI.cpp and the reference python
-// implementation's stream_interface.py:
-//
-//	byte 0: START1 = 0x94
-//	byte 1: START2 = 0xC3
-//	byte 2: length MSB
-//	byte 3: length LSB
-//	bytes 4..4+len: protobuf payload (ToRadio when writing, FromRadio when reading)
-//
-// Max payload size is 512 bytes; anything larger is treated as corruption.
+// Meshtastic serial stream framing, confirmed against meshtastic/firmware
+// src/mesh/StreamAPI.cpp and the reference python implementation's
 const (
 	start1         = 0x94
 	start2         = 0xC3
@@ -25,7 +16,7 @@ const (
 )
 
 // WriteFrame wraps a protobuf-encoded payload in the START1/START2 header
-// and writes it to w.
+// and writes it to w
 func WriteFrame(w io.Writer, payload []byte) error {
 	if len(payload) > maxPayloadSize {
 		return fmt.Errorf("meshtastic: payload of %d bytes exceeds max %d", len(payload), maxPayloadSize)
@@ -47,8 +38,6 @@ func WriteFrame(w io.Writer, payload []byte) error {
 
 // FrameReader resyncs on START1/START2 and yields payload bytes for each
 // valid frame it finds, ignoring stray debug-log bytes the device may emit
-// outside of framed packets (this mirrors the reference implementation's
-// behavior of treating non-START1 bytes as debug output).
 type FrameReader struct {
 	r *bufio.Reader
 }
@@ -58,8 +47,7 @@ func NewFrameReader(r io.Reader) *FrameReader {
 }
 
 // ReadFrame blocks until a complete, valid frame is read and returns its
-// payload. It silently skips bytes that aren't part of a valid START1/START2
-// header, matching the device's own tolerance for interleaved debug output.
+// payload
 func (fr *FrameReader) ReadFrame() ([]byte, error) {
 	for {
 		b1, err := fr.r.ReadByte()

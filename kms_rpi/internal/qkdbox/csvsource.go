@@ -1,25 +1,5 @@
-// csvsource.go implements KeySource backed by a static CSV file of
-// pre-generated QKD keys, for demos/testing where you have a batch of
-// keys exported from your QKD system rather than a live ETSI 014 endpoint
-// to poll.
-//
-// Expected CSV format (header row required, column order doesn't matter):
-//
-//	key_id,key
-//	k001,base64-or-hex-encoded-32-byte-key
-//	k002,base64-or-hex-encoded-32-byte-key
-//	...
-//
-// Column name matching is case-insensitive and tries a few common
-// spellings: "key_id"/"id"/"keyid" for the ID column, and
-// "key"/"key_base64"/"key_hex"/"value" for the key material column.
-//
-// With ONE shared CSV (the common case for this project): construct a
-// single *CSVKeySource and use it as BOTH Alice's and Bob's KeySource.
-// Alice's GetNewKey() consumes rows sequentially (advancing and
-// persisting an index so restarts don't reuse keys); Bob's GetKeyByID()
-// just looks a key up by ID anywhere in the file, mirroring how dec_keys
-// works against a master's enc_keys pick in real ETSI 014.
+// csvsource.go implements KeySource over a static CSV of pre-generated keys,
+// including the skQCI unwrap when a pool key is configured
 package qkdbox
 
 import (
@@ -41,9 +21,8 @@ type csvRow struct {
 	KeyB64 string // always normalized to base64 internally, regardless of source encoding
 }
 
-// CSVKeySource implements KeySource by reading from a static CSV file
-// loaded once at startup. Safe for concurrent use (e.g. shared between
-// Alice's and Bob's KMS logic in the single-Pi design).
+// CSVKeySource implements KeySource by reading from a static CSV file loaded
+// once at startup
 type CSVKeySource struct {
 	mu        sync.Mutex
 	rows      []csvRow
@@ -52,37 +31,26 @@ type CSVKeySource struct {
 	statePath string // persists nextIndex across restarts, empty = no persistence
 }
 
-// CSVConfig configures how to load and interpret the CSV.
+// CSVConfig configures how to load and interpret the CSV
 type CSVConfig struct {
 	Path      string
 	Encoding  string // "base64" (default) or "hex"
 	StatePath string // optional: file to persist "next unused row" index across restarts
 
-	// ValuePrefix, if non-empty, is stripped from the start of each row's
-	// key value before decoding - e.g. "enc:" if your export tags every
-	// value that way. Empty means no prefix expected/stripped.
+	// ValuePrefix, if non-empty, is stripped from the start of each row's key
+	// value before decoding - e.g
 	ValuePrefix string
 
-	// PoolKeyPath, if set, enables real unwrapping matching skQCI's
-	// app.py _wrap_key/_unwrap_key scheme: the value (after ValuePrefix
-	// is stripped and base64-decoded) is nonce(12 bytes) + AES-256-GCM
-	// ciphertext+tag, AAD-bound to the row's key_ID. Decrypting yields
-	// the ORIGINAL key's base64 string, which is then base64-decoded
-	// once more to get the raw key bytes. PoolKeyPath points to a file
-	// containing the 32-byte wrapping key, base64-encoded (skQCI's
-	// keys/.pool_key format).
+	// PoolKeyPath, if set, enables real unwrapping matching skQCI's app.py
+	// _wrap_key/_unwrap_key scheme: the value (after ValuePrefix is stripped
 	PoolKeyPath string
 
-	// AllowAnyLength skips the 16/32-byte (AES128/AES256) length check.
-	// Use this ONLY for testing the CSV parsing pipeline itself (column
-	// detection, prefix stripping, ID lookups) against wrapped/encrypted
-	// blobs you haven't set up unwrapping for yet. Do NOT enable this for
-	// production key material.
+	// AllowAnyLength skips the 16/32-byte (AES128/AES256) length check
 	AllowAnyLength bool
 }
 
 // loadPoolKey reads a skQCI-style .pool_key file: a single base64-encoded
-// 32-byte AES key, optionally with trailing whitespace/newline.
+// 32-byte AES key, optionally with trailing whitespace/newline
 func loadPoolKey(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -98,12 +66,8 @@ func loadPoolKey(path string) ([]byte, error) {
 	return key, nil
 }
 
-// unwrapEncBlob reverses skQCI's _wrap_key: blob is nonce(12) || ciphertext+tag,
-// AES-256-GCM, AAD bound to keyID (with a fallback to no-AAD for older pools
-// that were encrypted before AAD binding was added - mirrors app.py's
-// try/except in _unwrap_key). The decrypted plaintext is the ORIGINAL key's
-// base64 string (not the raw key bytes) - skQCI wraps the base64 text, not
-// the decoded bytes, so callers must base64-decode the result once more.
+// unwrapEncBlob reverses skQCI's _wrap_key: blob is nonce(12) ||
+// ciphertext+tag, AES-256-GCM, AAD bound to keyID (with a fallback to no-AAD
 func unwrapEncBlob(blob []byte, poolKey []byte, keyID string) ([]byte, error) {
 	if len(blob) < 12 {
 		return nil, fmt.Errorf("wrapped blob too short (%d bytes) to contain a 12-byte nonce", len(blob))
@@ -123,7 +87,7 @@ func unwrapEncBlob(blob []byte, poolKey []byte, keyID string) ([]byte, error) {
 	if err == nil {
 		return plaintext, nil
 	}
-	// Fallback: pre-AAD pools (encrypted before key_ID binding existed).
+	// Fallback: pre-AAD pools (encrypted before key_ID binding existed)
 	plaintext, err2 := gcm.Open(nil, nonce, ct, nil)
 	if err2 == nil {
 		return plaintext, nil
@@ -197,9 +161,8 @@ func LoadCSVKeySource(cfg CSVConfig) (*CSVKeySource, error) {
 
 		var keyBytes []byte
 		if poolKey != nil {
-			// Real skQCI unwrap: base64-decode the blob, AES-256-GCM
-			// decrypt (AAD=key_ID) to get the ORIGINAL key's base64
-			// string, then base64-decode that to get the raw key.
+			// Real skQCI unwrap: base64-decode the blob, AES-256-GCM decrypt
+			// (AAD=key_ID) to get the ORIGINAL key's base64 string, then
 			blob, err := base64.StdEncoding.DecodeString(rawKey)
 			if err != nil {
 				return nil, fmt.Errorf("qkdbox: CSV line %d: base64-decoding wrapped blob for %s: %w", lineNum, keyID, err)
@@ -272,7 +235,7 @@ func decodeKey(raw, encoding string) ([]byte, error) {
 }
 
 // GetNewKey returns the next not-yet-used row, advancing (and persisting)
-// the internal cursor. Mirrors the "master" side of ETSI 014's enc_keys.
+// the internal cursor. Mirrors the "master" side of ETSI 014's enc_keys
 func (s *CSVKeySource) GetNewKey(numberOfKeys int) (Key, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -289,7 +252,7 @@ func (s *CSVKeySource) GetNewKey(numberOfKeys int) (Key, error) {
 }
 
 // GetKeyByID looks a key up anywhere in the file by its ID. Mirrors the
-// "slave" side of ETSI 014's dec_keys.
+// "slave" side of ETSI 014's dec_keys
 func (s *CSVKeySource) GetKeyByID(keyID string) (Key, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,7 +265,7 @@ func (s *CSVKeySource) GetKeyByID(keyID string) (Key, error) {
 }
 
 // RemainingKeys reports how many not-yet-used rows are left, for the
-// dashboard/logs.
+// dashboard/logs
 func (s *CSVKeySource) RemainingKeys() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -340,5 +303,5 @@ func (s *CSVKeySource) persistIndex() {
 	_ = os.WriteFile(s.statePath, data, 0o600)
 }
 
-// Compile-time check that *CSVKeySource satisfies KeySource.
+// Compile-time check that *CSVKeySource satisfies KeySource
 var _ KeySource = (*CSVKeySource)(nil)

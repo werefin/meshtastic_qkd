@@ -90,9 +90,7 @@ func main() {
 	}
 	fmt.Println("[OK] Encoded MeshPacket/Data fields parse back correctly")
 
-	// --- 3. Decode side: build a synthetic FromRadio frame the way real
-	// firmware would (same MeshPacket bytes, wrapped under FromRadio field 2
-	// instead of ToRadio field 1) and confirm ReceiveLoop decodes it.
+	// --- 3
 	fromRadioW := pbwire.NewWriter()
 	fromRadioW.BytesField(2, packetField.Raw) // FromRadio.packet = 2
 	fromRadioBytes := fromRadioW.Bytes()
@@ -250,7 +248,7 @@ func main() {
 		panic(fmt.Sprintf("expected 2 remaining keys, got %d", src.RemainingKeys()))
 	}
 
-	// Alice's side: GetNewKey consumes sequentially.
+	// Alice's side: GetNewKey consumes sequentially
 	aliceKey, err := src.GetNewKey(1)
 	must(err)
 	if aliceKey.KeyID != "k001" {
@@ -261,7 +259,7 @@ func main() {
 	}
 
 	// Bob's side: GetKeyByID looks the SAME key up by ID, on the SAME
-	// shared instance - simulating one shared CSV for the single-Pi design.
+	// shared instance - simulating one shared CSV for the single-Pi design
 	bobKey, err := src.GetKeyByID("k001")
 	must(err)
 	aliceBytes, err := aliceKey.Bytes()
@@ -273,7 +271,7 @@ func main() {
 	}
 	fmt.Println("[OK] qkdbox.CSVKeySource: shared Alice/Bob usage returns identical key bytes for the same key_id")
 
-	// Exhaustion: after consuming both rows, a third GetNewKey should error.
+	// Exhaustion: after consuming both rows, a third GetNewKey should error
 	_, err = src.GetNewKey(1)
 	must(err) // k002
 	_, err = src.GetNewKey(1)
@@ -282,9 +280,7 @@ func main() {
 	}
 	fmt.Println("[OK] qkdbox.CSVKeySource: errors cleanly once keys are exhausted")
 
-	// --- 10. qkdbox.CSVKeySource with PoolKeyPath: replicate skQCI's exact
-	// _wrap_key scheme (base64(key) -> AES-256-GCM w/ AAD=key_ID ->
-	// "enc:" + base64(nonce+ct)) and confirm our Go unwrap reverses it.
+	// --- 10
 	poolKey := make([]byte, 32)
 	_, err = rand.Read(poolKey)
 	must(err)
@@ -332,8 +328,7 @@ func main() {
 }
 
 // skqciWrapKey replicates app.py's _wrap_key exactly, for testing our Go
-// unwrap against a known-correct reference implementation of the scheme
-// (not against real production keys/pool key, which stay out of this repo).
+// unwrap against a known-correct reference implementation of the scheme (not
 func skqciWrapKey(poolKey []byte, keyB64 string, keyID string) string {
 	block, err := aes.NewCipher(poolKey)
 	if err != nil {

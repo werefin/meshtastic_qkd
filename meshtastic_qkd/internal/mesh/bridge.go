@@ -1,13 +1,5 @@
 // Package mesh talks to one Meshtastic node over its USB serial Stream API:
-// framing, the Data/MeshPacket/ToRadio protobuf chain, and the client
-// handshake.
-//
-// Meshtastic protobuf field numbers used below, from meshtastic/protobufs:
-//
-//	Data.portnum          = 1     Data.payload    = 2
-//	MeshPacket.to         = 2     MeshPacket.channel = 3   MeshPacket.decoded = 4
-//	ToRadio.packet        = 1     ToRadio.want_config_id   = 3
-//	FromRadio.packet      = 2     FromRadio.my_info        = 3
+// framing, the Data/MeshPacket/ToRadio chain, and the client handshake
 package mesh
 
 import (
@@ -17,20 +9,17 @@ import (
 	"time"
 )
 
-// PortNumCiphertext carries our AES-256-GCM payloads. 256-511 is the
-// "private application" range in meshtastic/portnums.proto, so it cannot
-// collide with built-in apps (text messages, position, telemetry).
+// PortNumCiphertext is in the 256-511 private range, so it cannot collide
+// with built-in apps like text messages or telemetry
 const PortNumCiphertext = 256
 
-// BroadcastAddr means "everyone on this channel".
 const BroadcastAddr = 0xFFFFFFFF
 
-// DefaultHopLimit matches the firmware's own default. A packet sent with
-// hop_limit 0 reaches direct neighbours but is never relayed, so anything
-// beyond a two-node bench setup needs this set.
+// DefaultHopLimit matches the firmware's own default; hop_limit 0 reaches
+// direct neighbours but is never relayed
 const DefaultHopLimit = 3
 
-// Bridge is one open connection to one local Wio Tracker.
+// Bridge is one open connection to one local Wio Tracker
 type Bridge struct {
 	rw       io.ReadWriter
 	reader   *frameReader
@@ -63,26 +52,20 @@ func NewBridge(rw io.ReadWriter, cfg Config) *Bridge {
 		channel:  cfg.Channel,
 		hopLimit: cfg.HopLimit,
 		// Start packet IDs somewhere unpredictable so a restart doesn't reuse
-		// the IDs of packets still in other nodes' dedup windows.
+		// the IDs of packets still in other nodes' dedup windows
 		packetID: uint32(time.Now().UnixNano()),
 	}
 }
 
-// StartClientSession sends ToRadio.want_config_id, the handshake every
-// Meshtastic client performs on connecting.
-//
-// This is NOT optional for receiving. The firmware's PhoneAPI holds a newly
-// connected serial client in a "send nothing" state and only begins streaming
-// FromRadio packets once it has seen a want_config_id. Sending works without
-// it; receiving does not. Call this right after opening the port, before
-// starting ReceiveLoop.
+// StartClientSession sends want_config_id. NOT optional for receiving: the
+// firmware streams nothing to a client until it sees one
 func (b *Bridge) StartClientSession(nonce uint32) error {
 	w := newWriter()
 	w.varintField(3, uint64(nonce)) // ToRadio.want_config_id
 	return b.sendFrame(w.bytes())
 }
 
-// Send wraps payload in Data -> MeshPacket -> ToRadio and writes one frame.
+// Send wraps payload in Data -> MeshPacket -> ToRadio and writes one frame
 func (b *Bridge) Send(portNum uint64, payload []byte) error {
 	data := encodeData(portNum, payload)
 	packet := encodeMeshPacket(b.toAddr, b.channel, b.hopLimit, b.nextPacketID(), data)
@@ -92,9 +75,8 @@ func (b *Bridge) Send(portNum uint64, payload []byte) error {
 	return b.sendFrame(w.bytes())
 }
 
-// nextPacketID returns a non-zero packet ID. The firmware and other nodes use
-// (from, id) to deduplicate, so every packet needs its own - leaving it at
-// zero risks a receiver discarding our traffic as an already-seen packet.
+// nextPacketID returns a non-zero ID. Nodes deduplicate on (from, id), so a
+// constant id risks receivers discarding our traffic as already seen
 func (b *Bridge) nextPacketID() uint32 {
 	b.idMu.Lock()
 	defer b.idMu.Unlock()
@@ -112,16 +94,8 @@ func (b *Bridge) sendFrame(frame []byte) error {
 	return writeFrame(b.rw, frame)
 }
 
-// ReceiveLoop blocks, calling onPacket for every decodable Data packet it
-// reads, whatever the port. The caller filters on portNum. It returns when
-// the underlying port errors (e.g. the device is unplugged).
-//
-// onOtherFrame, if non-nil, is called with the raw FromRadio bytes of every
-// frame that ISN'T a decodable Data packet - my_info, config, telemetry, or a
-// packet encrypted under a channel key we don't hold. Normal operation
-// ignores those, but seeing them is the difference between "the firmware is
-// talking to us and the message never arrived" and "the firmware is telling
-// us nothing at all", so debugging needs them.
+// ReceiveLoop calls onPacket for every decodable Data packet, whatever the
+// port. onOtherFrame, if set, gets everything else - needed for debugging
 func (b *Bridge) ReceiveLoop(onPacket func(portNum uint64, payload []byte), onOtherFrame func(frame []byte)) error {
 	for {
 		frame, err := b.reader.readFrame()
@@ -138,10 +112,8 @@ func (b *Bridge) ReceiveLoop(onPacket func(portNum uint64, payload []byte), onOt
 	}
 }
 
-// FrameSummary describes a FromRadio frame by its top-level field number,
-// which is enough to tell config traffic from packets while debugging.
-// FromRadio: packet=2, my_info=3, node_info=4, config=5, log_record=6,
-// config_complete_id=7, channel=10.
+// FrameSummary names a FromRadio frame by its top-level field number, enough
+// to tell config traffic from packets while debugging
 func FrameSummary(frame []byte) string {
 	fields, err := parse(frame)
 	if err != nil {
@@ -171,9 +143,7 @@ func FrameSummary(frame []byte) string {
 	}
 }
 
-// ---------------------------------------------------------------------
 // Encoding
-// ---------------------------------------------------------------------
 
 func encodeData(portNum uint64, payload []byte) []byte {
 	w := newWriter()
@@ -182,14 +152,8 @@ func encodeData(portNum uint64, payload []byte) []byte {
 	return w.bytes()
 }
 
-// encodeMeshPacket leaves "from" (field 1) unset - the firmware fills in the
-// sending node's own address.
-//
-// id and hop_limit are set explicitly because the reference Python client
-// sets them on every packet it sends (mesh_interface.py, _sendPacket): id so
-// the packet can be tracked and deduplicated, hop_limit from the node's LoRa
-// config. Leaving them at zero produces a packet the firmware will accept but
-// that behaves differently from anything a normal client emits.
+// encodeMeshPacket leaves "from" unset - the firmware fills it in. id and
+// hop_limit are set because the reference Python client sets them on every packet
 func encodeMeshPacket(to, channel, hopLimit, id uint32, data []byte) []byte {
 	w := newWriter()
 	w.fixed32Field(2, to)              // MeshPacket.to      (fixed32)
@@ -200,12 +164,10 @@ func encodeMeshPacket(to, channel, hopLimit, id uint32, data []byte) []byte {
 	return w.bytes()
 }
 
-// ---------------------------------------------------------------------
 // Decoding
-// ---------------------------------------------------------------------
 
-// decodeFromRadioData pulls the portnum and payload out of a FromRadio frame
-// that carries a decoded Data packet. ok is false for every other frame type.
+// decodeFromRadioData returns the portnum and payload of a FromRadio frame
+// carrying decoded Data; ok is false for every other frame type
 func decodeFromRadioData(frame []byte) (portNum uint64, payload []byte, ok bool) {
 	fromRadio, err := parse(frame)
 	if err != nil {
@@ -222,7 +184,7 @@ func decodeFromRadioData(frame []byte) (portNum uint64, payload []byte, ok bool)
 	}
 	decoded, found := firstField(meshPacket, 4) // MeshPacket.decoded
 	if !found || decoded.WireType != wireBytes {
-		// Field 5 (encrypted) instead: a packet for a channel key we lack.
+		// Field 5 (encrypted) instead: a packet for a channel key we lack
 		return 0, nil, false
 	}
 

@@ -1,6 +1,5 @@
-// Package config loads the single-Pi KMS configuration: one process, two
-// SAE identities (Alice and Bob), two QKD REST endpoints, and two
-// Meshtastic serial links (one per Wio Tracker).
+// Package config loads the KMS configuration: two SAE identities, two QKD
+// endpoints and two Meshtastic serial links in one process
 package config
 
 import (
@@ -11,17 +10,14 @@ import (
 )
 
 // MeshtasticLinkConfig configures one Wio Tracker's serial connection and
-// optional QKD-to-channel-PSK push behavior.
+// optional QKD-to-channel-PSK push behavior
 type MeshtasticLinkConfig struct {
 	Device  string `json:"device"`
 	ToAddr  uint32 `json:"to_addr"`
 	Channel uint64 `json:"channel"`
 
-	// Experimental: also push each new QKD key directly into this
-	// Meshtastic channel's PSK via the AdminMessage handshake, instead of
-	// only relying on software AES-GCM over a private port number.
-	// Requires 256-bit (32-byte) or 128-bit (16-byte) keys - our ETSI 014
-	// keys are 32 bytes, so this always uses AES256 channel encryption.
+	// Experimental: also push each new QKD key directly into this Meshtastic
+	// channel's PSK via the AdminMessage handshake, instead of only relying
 	PushPSKToChannel bool   `json:"push_psk_to_channel"`
 	PSKChannelIndex  uint32 `json:"psk_channel_index"` // usually 0 (primary channel)
 	PSKChannelName   string `json:"psk_channel_name"`  // optional, cosmetic
@@ -44,13 +40,12 @@ type Config struct {
 	Alice SAEConfig `json:"alice"`
 	Bob   SAEConfig `json:"bob"`
 
-	// QKDSource selects where keys come from: "etsi014" (default, polls
-	// live QKD box endpoints per Alice/Bob config above) or "csv" (reads
-	// a static, shared file of pre-generated keys instead - see CSV below).
+	// QKDSource selects where keys come from: "etsi014" (default, polls live
+	// QKD box endpoints per Alice/Bob config above) or "csv" (reads a
 	QKDSource string `json:"qkd_source"`
 
 	// Only used when QKDSource == "csv". A single shared file: Alice
-	// consumes rows sequentially, Bob looks keys up by ID in the same file.
+	// consumes rows sequentially, Bob looks keys up by ID in the same file
 	CSV struct {
 		Path           string `json:"path"`
 		Encoding       string `json:"encoding"`         // "base64" (default) or "hex"

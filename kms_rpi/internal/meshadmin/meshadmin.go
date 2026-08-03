@@ -1,24 +1,5 @@
-// Package meshadmin builds and parses Meshtastic's AdminMessage protobuf
-// chain, specifically the get_channel/set_channel exchange used to push a
-// QKD-derived key directly into a Meshtastic channel's PSK (pre-shared
-// key), instead of (or alongside) doing AES-GCM in software over a
-// private port number.
-//
-// Field numbers below are taken directly from meshtastic/protobufs
-// (admin.proto, channel.proto, mesh.proto), not guessed:
-//
-//	ToRadio.want_config_id      = 3  (uint32)
-//	FromRadio.my_info           = 3  (MyNodeInfo)
-//	MyNodeInfo.my_node_num      = 1  (uint32)
-//	AdminMessage.get_channel_request  = 1   (uint32, channel index)
-//	AdminMessage.get_channel_response = 2   (Channel)
-//	AdminMessage.set_channel          = 33  (Channel)
-//	AdminMessage.session_passkey      = 101 (bytes - required on set_x, expires 300s)
-//	Channel.index    = 1 (int32)
-//	Channel.settings = 2 (ChannelSettings)
-//	Channel.role     = 3 (enum: 0=DISABLED, 1=PRIMARY, 2=SECONDARY)
-//	ChannelSettings.psk  = 2 (bytes - must be 0, 16, or 32 bytes)
-//	ChannelSettings.name = 3 (string)
+// Package meshadmin builds Meshtastic's AdminMessage chain, specifically the
+// get_channel/set_channel exchange that pushes a QKD key into a channel PSK
 package meshadmin
 
 import (
@@ -27,7 +8,7 @@ import (
 	"kms-go/internal/pbwire"
 )
 
-// PortNumAdmin is meshtastic/portnums.proto's ADMIN_APP.
+// PortNumAdmin is meshtastic/portnums.proto's ADMIN_APP
 const PortNumAdmin = 6
 
 const (
@@ -35,10 +16,8 @@ const (
 	channelRoleSecondary = 2
 )
 
-// BuildWantConfig builds a ToRadio{want_config_id} - the standard handshake
-// a client sends right after connecting, which makes the node reply with
-// (among other things) a MyNodeInfo containing its own node number. That
-// node number is what admin messages must be addressed "to".
+// BuildWantConfig builds a ToRadio{want_config_id} - the standard handshake a
+// client sends right after connecting, which makes the node reply with (among
 func BuildWantConfig(nonce uint32) []byte {
 	w := pbwire.NewWriter()
 	w.VarintField(3, uint64(nonce)) // ToRadio.want_config_id
@@ -46,8 +25,7 @@ func BuildWantConfig(nonce uint32) []byte {
 }
 
 // ParseMyNodeInfo checks a raw FromRadio frame for FromRadio.my_info and
-// returns its my_node_num if present. Unlike ciphertext/admin traffic,
-// MyNodeInfo isn't wrapped in a MeshPacket - it's a top-level FromRadio field.
+// returns its my_node_num if present
 func ParseMyNodeInfo(fromRadioFrame []byte) (nodeNum uint32, ok bool) {
 	fields, err := pbwire.Parse(fromRadioFrame)
 	if err != nil {
@@ -68,7 +46,7 @@ func ParseMyNodeInfo(fromRadioFrame []byte) (nodeNum uint32, ok bool) {
 	return uint32(nodeNumField.AsVarint()), true
 }
 
-// buildAdminData wraps an AdminMessage body in Data{portnum: ADMIN_APP}.
+// buildAdminData wraps an AdminMessage body in Data{portnum: ADMIN_APP}
 func buildAdminData(adminMessageBody []byte) []byte {
 	w := pbwire.NewWriter()
 	w.VarintField(1, PortNumAdmin) // Data.portnum
@@ -78,14 +56,13 @@ func buildAdminData(adminMessageBody []byte) []byte {
 
 // BuildGetChannelRequest builds the Data payload for an AdminMessage asking
 // the locally-connected node for its current settings on the given channel
-// index. Pass the resulting bytes as the payload to Bridge.Send(PortNumAdmin, ...).
 func BuildGetChannelRequest(channelIndex uint32) []byte {
 	admin := pbwire.NewWriter()
 	admin.VarintField(1, uint64(channelIndex)) // AdminMessage.get_channel_request
 	return buildAdminData(admin.Bytes())
 }
 
-// AdminResponse holds whatever was extracted from a get_channel_response.
+// AdminResponse holds whatever was extracted from a get_channel_response
 type AdminResponse struct {
 	HasChannel     bool
 	ChannelIndex   int32
@@ -97,7 +74,6 @@ type AdminResponse struct {
 
 // ParseAdminResponse parses a Data payload (already extracted from a
 // MeshPacket.decoded field with portnum == PortNumAdmin) as an AdminMessage
-// and pulls out the get_channel_response + session_passkey, if present.
 func ParseAdminResponse(dataPayload []byte) (AdminResponse, error) {
 	var resp AdminResponse
 
@@ -143,13 +119,8 @@ func ParseAdminResponse(dataPayload []byte) (AdminResponse, error) {
 	return resp, nil
 }
 
-// BuildSetChannelPSK builds the Data payload for an AdminMessage that sets
-// a channel's PSK to a QKD-derived key. psk must be exactly 16 bytes
-// (AES128) or 32 bytes (AES256) per ChannelSettings' documented constraint;
-// our ETSI 014 keys are 32 bytes, so this always uses AES256.
-// sessionPasskey MUST be the one just received from a prior
-// get_channel_response (valid for 300 seconds) - Meshtastic firmware
-// rejects set_x admin commands without a fresh, matching passkey.
+// BuildSetChannelPSK builds the Data payload for an AdminMessage that sets a
+// channel's PSK to a QKD-derived key
 func BuildSetChannelPSK(channelIndex int32, psk []byte, channelName string, keepRole int32, sessionPasskey []byte) ([]byte, error) {
 	if len(psk) != 16 && len(psk) != 32 {
 		return nil, fmt.Errorf("meshadmin: psk must be 16 or 32 bytes (AES128/AES256), got %d", len(psk))

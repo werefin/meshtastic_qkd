@@ -1,32 +1,23 @@
 #!/usr/bin/env bash
-#
-# rotate.sh - re-key both radios with a fresh QKD key on an interval.
-#
-#   ./rotate.sh              # rotate every 30 minutes
-#   ./rotate.sh 3600         # rotate every hour
-#
-# Each cycle takes the next unused key from the pool, writes it into both
-# radios, verifies they agree, and confirms a message still crosses. Between
-# cycles the radios run unattended - the key lives in their flash.
-#
-# EU_868 enforces a 10% duty cycle and re-keying costs a few packets, so
-# intervals below ~600s are not sensible.
+# Rekey both radios with a fresh QKD key on an interval.
+#   ./rotate.sh        every 30 minutes
+#   ./rotate.sh 3600   every hour
+# Below 300s it refuses, EU_868 enforces a 10 percent duty cycle.
 
 set -uo pipefail
 cd "$(dirname "$0")"
 
 INTERVAL="${1:-1800}"
 
-if (( INTERVAL < 300 )); then
-    echo "refusing to rotate faster than every 300s - EU_868 duty cycle" >&2
+if [ "$INTERVAL" -lt 300 ]; then
+    echo "refusing to rotate faster than every 300s" >&2
     exit 1
 fi
 
-# Same line format as internal/log: timestamp [LEVEL] ROLE[ID] [TAG] message
 log() { printf '%s [%s] ROTATOR[%d] [%s] %s\n' "$(date '+%Y/%m/%d %H:%M:%S.%6N')" "$1" "$$" "$2" "$3"; }
 
-log INFO ROT "starting key rotation every ${INTERVAL}s"
-trap 'log INFO ROT "stopping on signal"; exit 0' INT TERM
+log INFO ROT "starting, interval ${INTERVAL}s"
+trap 'log INFO ROT "stopping"; exit 0' INT TERM
 
 cycle=0
 while true; do
@@ -36,14 +27,13 @@ while true; do
 
     if out=$(./provision.sh 2>&1); then
         key_id=$(grep -oP 'key_ID \K[0-9a-f-]{36}' <<<"$out" | head -1)
-        log INFO OK "cycle ${cycle} complete in $(( $(date +%s) - started ))s, radios now keyed with ${key_id:-unknown}"
+        log INFO OK "cycle ${cycle} done in $(( $(date +%s) - started ))s, key ${key_id:-unknown}"
     else
-        # Do not exit: a transient USB or RF hiccup should not end the run.
-        # The radios keep working under their previous key until the next cycle.
-        log ERROR ERR "cycle ${cycle} failed - radios keep their previous key, retrying next cycle"
+        # A transient USB or RF fault must not end the run. The radios keep
+        # their previous key until the next cycle.
+        log ERROR ERR "cycle ${cycle} failed, radios keep the previous key"
         printf '%s\n' "$out" | tail -6 | sed 's/^/    /' >&2
     fi
 
-    log INFO ROT "sleeping ${INTERVAL}s until cycle $((cycle + 1))"
     sleep "$INTERVAL"
 done

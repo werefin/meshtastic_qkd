@@ -15,7 +15,7 @@ func TestSerialFromByID(t *testing.T) {
 }
 
 // An explicit device path must be passed through untouched, so udev symlinks
-// and plain /dev/ttyACMn keep working.
+// and plain /dev/ttyACMn keep working
 func TestResolveDevicePassesThroughExplicitPaths(t *testing.T) {
 	got, err := ResolveDevice("/dev/wio-alice", 0, 2)
 	if err != nil {

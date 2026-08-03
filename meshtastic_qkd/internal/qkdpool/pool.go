@@ -1,19 +1,5 @@
-// Package qkdpool reads QKD keys out of an skQCI key pool: the
-// keys/qkd_keys.csv file written by skQCI's app.py, plus the machine-local
-// keys/.pool_key wrapping key that protects it at rest.
-//
-// Format (skQCI app.py, _wrap_key/_unwrap_key):
-//
-//	CSV columns:  key_ID,key_b64
-//	each value:   "enc:" + base64( nonce(12) || AES-256-GCM(pool_key, key_b64) )
-//	inner value:  the original key's base64 text, which decodes to the raw key
-//
-// The AES-GCM additional-authenticated-data is the row's key_ID in current
-// skQCI versions, and empty in pools written before that binding was added.
-// Both are accepted; see unwrap.
-//
-// This package only ever READS the pool file. The one thing it writes is its
-// own cursor (which row to use next), to a separate state file.
+// Package qkdpool reads an skQCI pool: qkd_keys.csv rows of key_ID,key_b64
+// where each value is "enc:" + base64(nonce || AES-GCM(.pool_key, key_b64))
 package qkdpool
 
 import (
@@ -29,13 +15,13 @@ import (
 	"sync"
 )
 
-// Key is one QKD key: the ID the QKD system knows it by, and its raw bytes.
+// Key is one QKD key: the ID the QKD system knows it by, and its raw bytes
 type Key struct {
 	ID    string
 	Bytes []byte
 }
 
-// Pool is a loaded, unwrapped skQCI key pool.
+// Pool is a loaded, unwrapped skQCI key pool
 type Pool struct {
 	mu        sync.Mutex
 	keys      []Key
@@ -54,9 +40,8 @@ type persistedState struct {
 	NextIndex int `json:"next_index"`
 }
 
-// Load reads and unwraps the entire pool up front, so a malformed or
-// mis-keyed file fails immediately and loudly rather than at the moment you
-// try to use a key.
+// Load unwraps the whole pool up front, so a malformed or mis-keyed file
+// fails immediately rather than when a key is first needed
 func Load(cfg Config) (*Pool, error) {
 	poolKey, err := loadPoolKey(cfg.PoolKeyPath)
 	if err != nil {
@@ -125,8 +110,8 @@ func Load(cfg Config) (*Pool, error) {
 	return p, nil
 }
 
-// Next returns the next not-yet-used key and advances the cursor, so a key is
-// never handed out twice across runs. This is the "give me a fresh key" call.
+// Next returns the next unused key and advances the cursor, so a key is never
+// handed out twice across runs
 func (p *Pool) Next() (Key, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -141,8 +126,7 @@ func (p *Pool) Next() (Key, error) {
 	return k, nil
 }
 
-// ByID looks a key up without consuming anything - used when both sides need
-// the same key and one of them already knows its ID.
+// ByID looks a key up without consuming anything
 func (p *Pool) ByID(id string) (Key, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -155,7 +139,7 @@ func (p *Pool) ByID(id string) (Key, error) {
 	return k, nil
 }
 
-// Total and Remaining report pool usage, for the status line the tools print.
+// Total and Remaining report pool usage
 func (p *Pool) Total() int { return len(p.keys) }
 
 func (p *Pool) Remaining() int {
@@ -164,12 +148,10 @@ func (p *Pool) Remaining() int {
 	return len(p.keys) - p.nextIndex
 }
 
-// ---------------------------------------------------------------------
 // Unwrapping
-// ---------------------------------------------------------------------
 
 func unwrapRow(stored, keyID string, poolKey []byte) ([]byte, error) {
-	// Plain (unwrapped) pools: the value is just the key's base64.
+	// Plain pools: the value is just the key's base64
 	if !strings.HasPrefix(stored, "enc:") {
 		return base64.StdEncoding.DecodeString(stored)
 	}
@@ -184,8 +166,8 @@ func unwrapRow(stored, keyID string, poolKey []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	// The wrapped plaintext is the ORIGINAL key's base64 text, so it needs
-	// decoding a second time to reach the raw key bytes.
+	// The wrapped plaintext is the original key's base64, so it needs decoding
+	// a second time to reach the raw bytes
 	raw, err := base64.StdEncoding.DecodeString(string(innerB64))
 	if err != nil {
 		return nil, fmt.Errorf("unwrapped value is not valid base64: %w", err)
@@ -208,11 +190,11 @@ func unwrap(blob, poolKey []byte, keyID string) ([]byte, error) {
 		return nil, fmt.Errorf("AES-GCM setup: %w", err)
 	}
 
-	// Current skQCI binds each row to its key_ID via the AAD.
+	// Current skQCI binds each row to its key_ID via the AAD
 	if pt, err := gcm.Open(nil, nonce, ct, []byte(keyID)); err == nil {
 		return pt, nil
 	}
-	// Pools written before that binding existed used no AAD.
+	// Pools written before that binding existed used no AAD
 	if pt, err := gcm.Open(nil, nonce, ct, nil); err == nil {
 		return pt, nil
 	}
@@ -220,8 +202,8 @@ func unwrap(blob, poolKey []byte, keyID string) ([]byte, error) {
 		"the .pool_key does not match this CSV (are they from the same machine?)")
 }
 
-// loadPoolKey reads keys/.pool_key, which skQCI writes as one line of base64
-// (older versions wrote 32 raw bytes).
+// loadPoolKey reads .pool_key: one line of base64, or 32 raw bytes in older
+// skQCI versions
 func loadPoolKey(path string) ([]byte, error) {
 	if path == "" {
 		return nil, fmt.Errorf("qkdpool: a pool key path is required to unwrap an skQCI pool")
@@ -256,9 +238,7 @@ func findColumns(header []string) (idCol, keyCol int, err error) {
 	return idCol, keyCol, nil
 }
 
-// ---------------------------------------------------------------------
 // Cursor persistence
-// ---------------------------------------------------------------------
 
 func (p *Pool) loadIndex() int {
 	if p.statePath == "" {

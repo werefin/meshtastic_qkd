@@ -1,19 +1,5 @@
-// Command qkdpsk fetches ONE key from the configured QKD source and prints
-// it in the formats the Meshtastic CLI accepts as a channel PSK, so you can
-// key the LoRa link itself with QKD material before (or without) running the
-// full KMS.
-//
-// It deliberately reuses the same internal/config and internal/qkdbox code the
-// KMS uses, so what you paste into `meshtastic --ch-set psk ...` is byte-for-
-// byte the key the KMS would have used - including the skQCI CSV unwrap path,
-// which is not something you want to reproduce by hand with curl and openssl.
-//
-// This is a one-shot, manual step: the key it prints stays on the nodes until
-// you change it again. Rotation only happens once the KMS is running with
-// push_psk_to_channel enabled.
-//
-//	go run ./cmd/qkdpsk -config config.json
-//	go run ./cmd/qkdpsk -config config.json -key-id <id>   # re-print a known key
+// Command qkdpsk fetches one key from the configured QKD source and prints it
+// in the formats the Meshtastic CLI accepts as a channel PSK
 package main
 
 import (
@@ -66,13 +52,9 @@ func main() {
 
 // fetchKey mirrors what application.RotateNow does: take a new key as the
 // master SAE (enc_keys), then fetch the SAME key_ID as the slave SAE
-// (dec_keys) and verify the two sides really produced identical bytes. That
-// cross-check is the whole point - it is what proves the key you are about to
-// burn into both radios came from the QKD link and not from one endpoint's
-// imagination.
 func fetchKey(alice, bob qkdbox.KeySource, existingID string) (qkdbox.Key, error) {
 	if existingID != "" {
-		// Re-print an already-issued key: only the slave-side lookup applies.
+		// Re-print an already-issued key: only the slave-side lookup applies
 		return bob.GetKeyByID(existingID)
 	}
 
@@ -145,9 +127,7 @@ func newQKDClient(sae config.SAEConfig) (*qkdbox.Client, error) {
 }
 
 // describeLength reports which channel cipher Meshtastic will select for a
-// key of this size. Anything else is rejected outright rather than printed:
-// the firmware treats a 1-byte psk as "use the default/simple key", so a
-// short key would silently downgrade the link instead of failing loudly.
+// key of this size
 func describeLength(n int) (string, error) {
 	switch n {
 	case 32:

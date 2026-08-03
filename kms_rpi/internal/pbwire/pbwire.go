@@ -1,10 +1,5 @@
-// Package pbwire implements just enough of the protobuf wire format to
-// build and parse the small set of Meshtastic messages this project needs
-// (Data, MeshPacket, ToRadio, FromRadio), without depending on protoc or
-// the google.golang.org/protobuf module (kept dependency-free on purpose
-// so this builds on a Pi with no internet access).
-//
-// Wire format reference: https://protobuf.dev/programming-guides/encoding/
+// Package pbwire implements just enough of the protobuf wire format for the
+// few Meshtastic messages this project builds and parses
 package pbwire
 
 import (
@@ -23,9 +18,8 @@ const (
 
 // ---------------------------------------------------------------------
 // Encoding
-// ---------------------------------------------------------------------
 
-// Writer builds up a protobuf message body field by field.
+// Writer builds up a protobuf message body field by field
 type Writer struct {
 	buf bytes.Buffer
 }
@@ -44,13 +38,13 @@ func (w *Writer) writeTag(fieldNum int, wireType int) {
 	w.writeVarint(uint64(fieldNum)<<3 | uint64(wireType))
 }
 
-// VarintField writes a varint-typed field (int32/uint32/bool/enum).
+// VarintField writes a varint-typed field (int32/uint32/bool/enum)
 func (w *Writer) VarintField(fieldNum int, value uint64) {
 	w.writeTag(fieldNum, WireVarint)
 	w.writeVarint(value)
 }
 
-// Fixed32Field writes a fixed32-typed field (fixed32/sfixed32, little-endian).
+// Fixed32Field writes a fixed32-typed field (fixed32/sfixed32, little-endian)
 func (w *Writer) Fixed32Field(fieldNum int, value uint32) {
 	w.writeTag(fieldNum, WireFixed32)
 	var tmp [4]byte
@@ -58,7 +52,7 @@ func (w *Writer) Fixed32Field(fieldNum int, value uint32) {
 	w.buf.Write(tmp[:])
 }
 
-// BytesField writes a length-delimited field (bytes/string/embedded message).
+// BytesField writes a length-delimited field (bytes/string/embedded message)
 func (w *Writer) BytesField(fieldNum int, data []byte) {
 	w.writeTag(fieldNum, WireBytes)
 	w.writeVarint(uint64(len(data)))
@@ -67,12 +61,8 @@ func (w *Writer) BytesField(fieldNum int, data []byte) {
 
 // ---------------------------------------------------------------------
 // Decoding
-// ---------------------------------------------------------------------
 
-// Field is one decoded (fieldNum, wireType, rawValue) triple.
-// For WireVarint, Raw holds the decoded value re-encoded as 8 bytes (LE) for convenience via AsVarint().
-// For WireBytes, Raw holds the payload bytes directly.
-// For WireFixed32, Raw holds the 4 raw bytes.
+// Field is one decoded (fieldNum, wireType, rawValue) triple
 type Field struct {
 	Num    int
 	Type   int
@@ -82,9 +72,7 @@ type Field struct {
 
 func (f Field) AsVarint() uint64 { return f.varint }
 
-// Parse walks a protobuf message body and returns every top-level field found.
-// It does not validate against a schema; callers pick out the fields they
-// expect by number, which is sufficient for this project's narrow use.
+// Parse walks a protobuf message body and returns every top-level field found
 func Parse(data []byte) ([]Field, error) {
 	var fields []Field
 	i := 0
@@ -135,7 +123,7 @@ func Parse(data []byte) ([]Field, error) {
 	return fields, nil
 }
 
-// First returns the first field with the given number, if any.
+// First returns the first field with the given number, if any
 func First(fields []Field, num int) (Field, bool) {
 	for _, f := range fields {
 		if f.Num == num {
