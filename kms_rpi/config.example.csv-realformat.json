@@ -1,0 +1,24 @@
+{
+  "qkd_source": "csv",
+  "csv": {
+    "path": "keys.example.realformat.csv",
+    "encoding": "base64",
+    "value_prefix": "enc:",
+    "allow_any_length": true,
+    "state_path": "keys/csv_cursor.json"
+  },
+
+  "alice": {
+    "name": "alice",
+    "meshtastic": { "device": "/dev/ttyACM0", "to_addr": 0, "channel": 0 }
+  },
+  "bob": {
+    "name": "bob",
+    "meshtastic": { "device": "/dev/ttyACM1", "to_addr": 0, "channel": 0 }
+  },
+
+  "rotation_interval_seconds": 300,
+  "keys_state_path": "keys/active.json",
+  "audit_log_path": "logs/audit.jsonl",
+  "listen_addr": "0.0.0.0:8080"
+}

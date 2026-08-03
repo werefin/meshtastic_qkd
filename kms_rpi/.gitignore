@@ -1,0 +1,8 @@
+config.json
+certs/*.crt
+certs/*.key
+keys/
+logs/
+/kms
+/kms-arm64
+*.log

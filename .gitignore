@@ -1,0 +1,24 @@
+# ---------------------------------------------------------------------------
+# SECRETS - never commit. This repo is about QKD key material; treat every
+# one of these as compromised the moment it lands on a remote.
+# ---------------------------------------------------------------------------
+keys/
+*.pool_key
+.pool_key
+qkd_keys*.csv
+*-psk.txt
+certs/*.crt
+certs/*.key
+config.json
+
+# Runtime state
+state/
+logs/
+*.log
+*.jsonl
+
+# Build output
+/kms_rpi/kms
+/kms_rpi/kms-arm64
+/meshtastic_qkd/qkdkey
+/meshtastic_qkd/meshchat
