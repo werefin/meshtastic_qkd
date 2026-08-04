@@ -27,6 +27,25 @@ const (
 	keyLen   = 32
 )
 
+// maxKeyIDLen bounds an identifier that downstream code embeds in shell assignments and HTML
+const maxKeyIDLen = 128
+
+// safeKeyID accepts only characters that cannot break out of a shell single quote or an HTML attribute, which is where key_IDs end up
+func safeKeyID(id string) bool {
+	if id == "" || len(id) > maxKeyIDLen {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_', r == '.', r == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Key is one QKD key: ID the key management system knows it by, and its raw bytes
 type Key struct {
 	ID    string
@@ -107,6 +126,10 @@ func Load(cfg Config) (*Pool, error) {
 		stored := strings.TrimSpace(rec[keyCol])
 		if id == "" || stored == "" {
 			continue
+		}
+		if !safeKeyID(id) {
+			return nil, fmt.Errorf("qkdpool: %s line %d: key_ID %q contains characters outside "+
+				"[A-Za-z0-9._:-] or is longer than %d bytes", cfg.CSVPath, line, id, maxKeyIDLen)
 		}
 
 		raw, err := unwrapRow(stored, id, gcm)

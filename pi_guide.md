@@ -1,27 +1,16 @@
-# Raspberry Pi key rotation
+## Raspberry Pi key rotation
 
-The Pi holds the key pool and pushes a fresh QKD key into both radios on a
-schedule. The radios stay dumb.
+The Pi holds the key pool and pushes a fresh QKD key into both radios on a schedule. The radios stay dumb. Get `meshtastic_qkd/provision.sh` passing on a laptop first.
 
-Get `meshtastic_qkd/provision.sh` passing on a laptop first.
-
-## Blank Pi 3
-
-Skip this if the Pi already runs and you can ssh into it.
-
-You need a Pi 3 model B or B+, a microSD card of 16 GB or more, a 5V 2.5A
-power supply, and two USB A to USB C data cables for the radios. Charge only
-cables will not work, the radio powers up but the host sees nothing.
+### Blank Pi 3
 
 Flash the card with Raspberry Pi Imager.
 
 * Device: Raspberry Pi 3
 * OS: Raspberry Pi OS Lite (64 bit)
-* Storage: the microSD card
+* Storage: microSD card
 
-Pick the 64 bit image. The Pi 3 CPU is 64 bit capable and the Go tarball in
-the next section is arm64. The 32 bit image needs a different tarball, see the
-note at the end of this section.
+Pick the 64 bit image. The Pi 3 CPU is 64 bit capable and the Go tarball in the next section is arm64. The 32 bit image needs a different tarball, see the note at the end of this section.
 
 Open the gear icon before writing and set:
 
@@ -39,28 +28,18 @@ sudo apt update && sudo apt full-upgrade -y
 sudo reboot
 ```
 
-If `qkdpi.local` does not resolve, find the address from your router, or use
-`ping qkdpi.local` from a machine on the same network.
-
-Power is the thing that bites on a Pi 3. Its four USB ports share one
-controller with Ethernet and the current budget is tight, so two radios
-transmitting at 27 dBm can pull the supply into undervoltage. Use a real 2.5A
-supply, not a phone charger, and check after the radios are plugged in:
+If `qkdpi.local` does not resolve, find the address from your router, or use `ping qkdpi.local` from a machine on the same network. Power is the thing that bites on a Pi 3. Its four USB ports share one controller with Ethernet and the current budget is tight, so two radios transmitting at 27 dBm can pull the supply into undervoltage. Use a real supply, not a phone charger, and check after the radios are plugged in:
 
 ```bash
 vcgencmd get_throttled     # 0x0 means fine, anything else means undervoltage
 dmesg | grep -i voltage
 ```
 
-A powered USB hub solves it if the supply is marginal.
+A powered USB hub solves it if the supply is marginal. The Pi 3 has 1 GB of RAM and a slow card reader, so the first `go build` and `go test` take a few minutes. That is normal, the project itself is small.
 
-The Pi 3 has 1 GB of RAM and a slow card reader, so the first `go build` and
-`go test` take a few minutes. That is normal, the project itself is small.
+On the 32 bit image, replace the tarball in the next section with `go${GO_VER}.linux-armv6l.tar.gz`. Everything else is identical.
 
-On the 32 bit image, replace the tarball in the next section with
-`go${GO_VER}.linux-armv6l.tar.gz`. Everything else is identical.
-
-## Install
+### Install
 
 Raspberry Pi OS 64 bit.
 
@@ -77,10 +56,9 @@ source ~/.profile
 sudo usermod -aG dialout $USER    # log out and back in
 ```
 
-Bookworm ships Go 1.19, too old. The project itself is standard library only,
-so nothing else is fetched at build time.
+Bookworm ships Go 1.19, too old. The project itself is standard library only, so nothing else is fetched at build time.
 
-## Deploy
+### Deploy
 
 ```bash
 rsync -av --exclude state/ meshtastic_qkd/ pi@<ip>:/opt/qkd-mesh/
@@ -90,19 +68,16 @@ go test ./...
 ./provision.sh
 ```
 
-The pool travels with the copy. `state/` is excluded so the Pi keeps its own
-cursor. Fix any failure here before the next step, the service just runs this
-in a loop.
+The pool travels with the copy. `state/` is excluded so the Pi keeps its own cursor. Fix any failure here before the next step, the service just runs this in a loop.
 
-Use the Pi USB ports, not a bus powered hub. Two radios plus transmit spikes at
-27 dBm is what causes brownouts.
+Use the Pi USB ports, not a bus powered hub. Two radios plus transmit spikes at 27 dBm is what causes brownouts.
 
-## Service
+### Service
 
 ```bash
 sudo tee /etc/systemd/system/qkd-rotate.service >/dev/null <<EOF
 [Unit]
-Description=QKD key rotation
+Description=QKD key rotation service
 After=network-online.target
 
 [Service]
@@ -123,11 +98,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now qkd-rotate
 journalctl -u qkd-rotate -f
 ```
 
-1800 is the interval in seconds. A failed cycle logs ERR and leaves the radios
-on their previous key, so rotation failure degrades to no rotation, never to a
-broken link.
+1800 is the interval in seconds. A failed cycle logs ERR and leaves the radios on their previous key, so rotation failure degrades to no rotation, never to a broken link.
 
-## Logs
+### Logs
 
 ```
 2026/08/03 17:30:31.193873 [INFO] MESHCHAT[13116] [SND] transmitted 55 bytes on port 256
@@ -145,8 +118,7 @@ Tags: POOL, KEY, PSK, CFG, SND, RCV, CRY, ROT, OK, ERR.
 [INFO] ROTATOR[812]  [OK] cycle 4 complete in 4s
 ```
 
-The gap between SND and RCV is the real over the air latency, about 1.3 s on
-LONG_FAST.
+The gap between SND and RCV is the real over the air latency, about 1.3 s on LONG_FAST.
 
 ```bash
 journalctl -u qkd-rotate -f | grep -E '\[OK\]|\[ERR\]'
@@ -154,19 +126,6 @@ journalctl -u qkd-rotate -f | grep -E '\[OK\]|\[ERR\]'
 cat state/pool_cursor.json    # how much pool is consumed
 ```
 
-## Pool budget
+### Raspberry Pi KMS
 
-24322 keys, one per rotation. About 1.4 years at 30 minutes, 2.8 years hourly,
-85 days at 5 minutes. When exhausted, rotation errors out and the radios keep
-their last key. Refill with a newer `qkd_keys.csv` and delete
-`state/pool_cursor.json`.
-
-## Full KMS
-
-`kms_rpi/` adds a dashboard, an audit log, and live ETSI GS QKD 014 retrieval
-over mutual TLS instead of a CSV snapshot. The install steps above cover its
-prerequisites, see `kms_rpi/README.md` for configuration.
-
-It carries the same protocol fixes, but its `push_psk_to_channel` option writes
-keys through Meshtastic AdminMessage rather than the CLI, and that path has
-never run against real hardware. `rotate.sh` uses the CLI path, which has.
+`kms_rpi/` adds a dashboard, an audit log, and live ETSI GS QKD 014 retrieval over mutual TLS instead of a CSV snapshot. The install steps above cover its prerequisites, see `kms_rpi/README.md` for configuration. It carries the same protocol fixes, but its `push_psk_to_channel` option writes keys through Meshtastic AdminMessage rather than the CLI, and that path has never run against real hardware. `rotate.sh` uses the CLI path, which has.

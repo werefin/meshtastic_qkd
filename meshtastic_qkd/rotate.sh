@@ -28,7 +28,7 @@ while true; do
 
     if out=$(./provision.sh 2>&1); then
         key_id=$(grep -oP '^QKD_KEY_ID=\K.*' <<<"$out" | tail -1)
-        log INFO OK "cycle ${cycle} done in $(( $(date +%s) --> started ))s, key ${key_id:-unknown}"
+        log INFO OK "cycle ${cycle} done in $(( $(date +%s) - started ))s, key ${key_id:-unknown}"
     else
         # Transient USB or RF fault must not end the run, the radios keep their previous key until the next cycle
         log ERROR ERR "cycle ${cycle} failed, radios keep the previous key"

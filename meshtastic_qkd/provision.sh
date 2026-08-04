@@ -54,6 +54,7 @@ esac
 info CFG "node 1 $(basename "$QKD_NODE1")"
 info CFG "node 2 $(basename "$QKD_NODE2")"
 
+# Meshtastic CLI takes the PSK only as an argument, and /proc/PID/cmdline is world readable on a shared host another user can read the key here
 info PSK "[2/4]: writing the key into both radios, link is down between the writes"
 for node in "$QKD_NODE1" "$QKD_NODE2"; do
     meshtastic --port "$node" \

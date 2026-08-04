@@ -56,6 +56,7 @@ type Config struct {
 	AuditLogPath  string `json:"audit_log_path"`
 
 	ListenAddr string `json:"listen_addr"`
+	APIToken   string `json:"api_token"`
 }
 
 func (c Config) RotationInterval() time.Duration {
@@ -82,6 +83,10 @@ func Load(path string) (Config, error) {
 	}
 	if c.ListenAddr == "" {
 		c.ListenAddr = "127.0.0.1:8080"
+	}
+	// Dashboard exposes decrypted message text and can trigger rotation, so refuse to start unauthenticated
+	if c.APIToken == "" {
+		return c, fmt.Errorf("config: api_token is required, generate one with: openssl rand -hex 32")
 	}
 	if c.KeysStatePath == "" {
 		c.KeysStatePath = "keys/active.json"

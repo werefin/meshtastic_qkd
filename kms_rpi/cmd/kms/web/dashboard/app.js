@@ -1,3 +1,14 @@
+// row builds a table row from values set as text, never as markup, so received message content cannot inject script into the dashboard
+function row(values) {
+  const tr = document.createElement('tr');
+  for (const v of values) {
+    const td = document.createElement('td');
+    td.textContent = v == null ? '' : String(v);
+    tr.appendChild(td);
+  }
+  return tr;
+}
+
 async function refresh() {
   try {
     const status = await (await fetch('/api/status')).json();
@@ -11,20 +22,16 @@ async function refresh() {
 
     const history = await (await fetch('/api/history')).json();
     const hBody = document.querySelector('#historyTable tbody');
-    hBody.innerHTML = '';
+    hBody.replaceChildren();
     (history || []).slice().reverse().forEach(h => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${h.key_id}</td><td>${h.created_at}</td><td>${h.rotated_at}</td>`;
-      hBody.appendChild(tr);
+      hBody.appendChild(row([h.key_id, h.created_at, h.rotated_at]));
     });
 
     const log = await (await fetch('/api/log')).json();
     const lBody = document.querySelector('#logTable tbody');
-    lBody.innerHTML = '';
+    lBody.replaceChildren();
     (log || []).slice().reverse().forEach(e => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${e.timestamp}</td><td>${e.type}</td><td>${e.detail}</td>`;
-      lBody.appendChild(tr);
+      lBody.appendChild(row([e.timestamp, e.type, e.detail]));
     });
 
     document.getElementById('err').textContent = '';

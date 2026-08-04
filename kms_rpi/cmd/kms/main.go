@@ -77,6 +77,7 @@ func main() {
 	}
 
 	apiServer := api.New(store, audit, app, app)
+	apiServer.SetToken(cfg.APIToken)
 	app.apiServer = apiServer
 
 	for _, l := range app.links {
@@ -84,7 +85,7 @@ func main() {
 	}
 	go app.rotationLoop()
 
-	lg.Info(kmslog.TagCfg, "listening on %s, links %s and %s",
+	lg.Info(kmslog.TagCfg, "listening on %s (token required), links %s and %s",
 		cfg.ListenAddr, app.links[0].name, app.links[1].name)
 	if err := http.ListenAndServe(cfg.ListenAddr, apiServer.Handler(dashboardFS)); err != nil {
 		fatal(kmslog.TagErr, "HTTP server error: %v", err)

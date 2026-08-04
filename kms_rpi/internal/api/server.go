@@ -2,10 +2,12 @@
 package api
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +32,7 @@ type Server struct {
 	messenger Messenger
 
 	mu             sync.RWMutex
+	token          string
 	lastReceived   string
 	lastReceivedAt time.Time
 }
@@ -46,6 +49,9 @@ func (s *Server) NoteReceived(text string) {
 	s.lastReceivedAt = time.Now()
 }
 
+// SetToken gates every endpoint behind a bearer token --> audit log carries decrypted message text and /api/rotate changes key state
+func (s *Server) SetToken(token string) { s.token = token }
+
 func (s *Server) Handler(dashboardFS embed.FS) http.Handler {
 	mux := http.NewServeMux()
 
@@ -60,7 +66,47 @@ func (s *Server) Handler(dashboardFS embed.FS) http.Handler {
 		mux.Handle("/", http.FileServer(http.FS(sub)))
 	}
 
-	return mux
+	return s.authenticate(mux)
+}
+
+// authenticate accepts the token from the Authorization header or, so the browser can load the dashboard, from a cookie the /?token= link sets
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.token == "" {
+			http.Error(w, "api_token is not configured, refusing to serve", http.StatusServiceUnavailable)
+			return
+		}
+
+		if q := r.URL.Query().Get("token"); q != "" && tokenEqual(q, s.token) {
+			http.SetCookie(w, &http.Cookie{
+				Name: "qkd_token", Value: q, Path: "/",
+				HttpOnly: true, SameSite: http.SameSiteStrictMode,
+			})
+			http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
+			return
+		}
+
+		if !tokenEqual(presentedToken(r), s.token) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func presentedToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimPrefix(h, "Bearer ")
+	}
+	if c, err := r.Cookie("qkd_token"); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+// tokenEqual compares in constant time so a wrong token leaks no position
+func tokenEqual(got, want string) bool {
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 type statusResponse struct {

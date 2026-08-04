@@ -20,5 +20,6 @@
   "rotation_interval_seconds": 300,
   "keys_state_path": "keys/active.json",
   "audit_log_path": "logs/audit.jsonl",
-  "listen_addr": "0.0.0.0:8080"
+  "listen_addr": "127.0.0.1:8080",
+  "api_token": "CHANGE-ME-openssl-rand-hex-32"
 }
