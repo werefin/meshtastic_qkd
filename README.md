@@ -8,23 +8,23 @@ Go, standard library only. Runs on a laptop or a Raspberry Pi.
 ### Layout
 
 ```
-meshtastic_qkd/   the working system, proven on hardware
-kms_rpi/          fuller KMS: dashboard, audit log, live ETSI GS QKD 014
+meshtastic/   the working system, proven on hardware
+kms/          fuller KMS: dashboard, audit log, live ETSI GS QKD 014
 pi_guide.md       Raspberry Pi setup and automatic rotation
 ```
 
-Start with `meshtastic_qkd`. `kms_rpi` adds a web dashboard, a JSON-lines audit log and live key retrieval from QKD box endpoints over mutual TLS instead of a static pool file.
+Start with `meshtastic`. `kms` adds a web dashboard, a JSON-lines audit log and live key retrieval from QKD box endpoints over mutual TLS instead of a static pool file.
 
 ### Quick start
 
 Two radios plugged in, then:
 
 ```bash
-cd meshtastic_qkd
+cd meshtastic
 ./provision.sh
 ```
 
-It takes a fresh key from the pool, writes it into both radios, verifies they agree, and sends a test message over the air. After that the radios can be unplugged: the key lives in their flash and no computer is needed to use them. Full detail in [meshtastic_qkd/README.md](meshtastic_qkd/README.md).
+It takes a fresh key from the pool, writes it into both radios, verifies they agree, and sends a test message over the air. After that the radios can be unplugged: the key lives in their flash and no computer is needed to use them. Full detail in [meshtastic/README.md](meshtastic/README.md).
 
 ### Hardware
 
@@ -66,6 +66,6 @@ Tags: `POOL` `KEY` `PSK` `CFG` `REQ` `SND` `RCV` `CRY` `ROT` `OK` `ERR`.
 ### Tests
 
 ```bash
-cd meshtastic_qkd && go test ./...     # crypto, protobuf, pool unwrap
-cd kms_rpi && go run ./cmd/smoketest   # same ground, no hardware needed
+cd meshtastic && go test ./...     # crypto, protobuf, pool unwrap
+cd kms && go run ./cmd/smoketest   # same ground, no hardware needed
 ```

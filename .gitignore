@@ -22,3 +22,5 @@ logs/
 
 # Tooling
 .claude/
+.claude/settings.json
+.claude/settings.local.json

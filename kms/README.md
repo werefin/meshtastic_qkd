@@ -4,7 +4,7 @@ One Raspberry Pi holds both SAE identities, talks to both QKD box endpoints over
 
 One process knows both sides' keys the moment it fetches one, `enc_keys` on Alice then `dec_keys` on Bob to confirm they match, so key_IDs never travel over the mesh.
 
-Adds a dashboard, an audit log and live ETSI 014 on top of what `../meshtastic_qkd` does. Standard library only.
+Adds a dashboard, an audit log and live ETSI 014 on top of what `../meshtastic` does. Standard library only.
 
 ```
 cmd/kms/        wires everything together, embeds the dashboard
@@ -75,4 +75,4 @@ By default the KMS does its own AES-256-GCM over port 256 and leaves the Meshtas
 Set `"push_psk_to_channel": true` under either side's `meshtastic` config to also push each new key into that radio's channel PSK through the AdminMessage
 handshake in `internal/meshadmin`. ETSI 014 keys are 32 bytes, so this always elects AES256.
 
-This reconfigures the mesh's own crypto rather than layering over it. The handshake is verified against the protobufs and in `cmd/smoketest`. Use a long rotation interval the first time. `../meshtastic_qkd/rotate.sh` does the same job through the Meshtastic CLI and has been proven on hardware.
+This reconfigures the mesh's own crypto rather than layering over it. The handshake is verified against the protobufs and in `cmd/smoketest`. Use a long rotation interval the first time. `../meshtastic/rotate.sh` does the same job through the Meshtastic CLI and has been proven on hardware.
