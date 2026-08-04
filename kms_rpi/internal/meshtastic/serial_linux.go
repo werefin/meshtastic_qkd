@@ -1,7 +1,6 @@
 //go:build linux
 
-// Serial handling for the Wio Tracker's USB-CDC port, standard library only
-// so it builds on a Pi with no module proxy access
+// Serial handling for the Wio Tracker's USB-CDC port, standard library only so it builds on a Pi with no module proxy access
 package meshtastic
 
 import (
@@ -11,8 +10,7 @@ import (
 	"unsafe"
 )
 
-// OpenSerial opens a serial device (e.g. /dev/ttyACM0) and puts it into raw
-// 8N1 mode with no flow control, suitable for the Meshtastic stream API
+// OpenSerial opens a serial device (e.g., /dev/ttyACM0) and puts it into raw 8N1 mode with no flow control, suitable for the Meshtastic stream API
 func OpenSerial(devicePath string) (*os.File, error) {
 	f, err := os.OpenFile(devicePath, os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {

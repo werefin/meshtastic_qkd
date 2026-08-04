@@ -6,3 +6,4 @@ logs/
 /kms
 /kms-arm64
 *.log
+.claude/

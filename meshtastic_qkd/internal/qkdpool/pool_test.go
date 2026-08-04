@@ -10,8 +10,7 @@ import (
 	"testing"
 )
 
-// wrap reproduces skQCI's _wrap_key. aad is the row's key_ID in current
-// skQCI, and empty in pools written before that binding existed
+// wrap reproduces the wrap scheme, aad is the row's key_ID in current the key source, and empty in pools written before that binding existed
 func wrap(t *testing.T, poolKey []byte, keyB64, aad string) string {
 	t.Helper()
 
@@ -37,8 +36,7 @@ func wrap(t *testing.T, poolKey []byte, keyB64, aad string) string {
 	return "enc:" + base64.StdEncoding.EncodeToString(blob)
 }
 
-// writePool builds a synthetic skQCI pool on disk and returns the directory
-// plus the raw keys it contains, in row order
+// writePool builds a synthetic key pool on disk and returns the directory plus the raw keys it contains, in row order
 func writePool(t *testing.T, aad bool) (dir string, poolKey []byte, want [][]byte) {
 	t.Helper()
 	dir = t.TempDir()
@@ -87,8 +85,7 @@ func load(t *testing.T, dir string) *Pool {
 	return p
 }
 
-// Both wrapping generations must unwrap: current skQCI binds the AAD to the
-// key_ID, older pools used none
+// Both wrapping generations must unwrap: current the key source binds the AAD to the key_ID, older pools used none
 func TestUnwrapBothWrappingGenerations(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -120,8 +117,7 @@ func TestUnwrapBothWrappingGenerations(t *testing.T) {
 	}
 }
 
-// The cursor must survive a restart, or a rerun would hand out a key that has
-// already been used
+// Cursor must survive a restart, or a rerun would hand out a key that has already been used
 func TestCursorPersistsAcrossReload(t *testing.T) {
 	dir, _, want := writePool(t, true)
 
@@ -172,11 +168,11 @@ func TestByIDDoesNotConsume(t *testing.T) {
 	}
 }
 
-// A pool key from a different machine must fail loudly, not yield garbage
+// Pool key from a different machine must fail loudly, not yield garbage
 func TestWrongPoolKeyFails(t *testing.T) {
 	dir, _, _ := writePool(t, true)
 
-	wrong := make([]byte, 32) // all zeros - not the key the pool was wrapped with
+	wrong := make([]byte, 32) // all zeros --> not the key the pool was wrapped with
 	other := t.TempDir()
 	if err := os.WriteFile(filepath.Join(other, ".pool_key"),
 		[]byte(base64.StdEncoding.EncodeToString(wrong)+"\n"), 0o600); err != nil {

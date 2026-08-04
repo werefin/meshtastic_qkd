@@ -8,14 +8,13 @@ func TestSerialFromByID(t *testing.T) {
 		{"usb-Seeed_Studio_TRACKER_L1_C253D40C7132B761-if00", "C253D40C7132B761"},
 		{"unexpected-shape", "unexpected-shape"},
 	} {
-		if got := serialFromByID(tc.name); got != tc.want {
-			t.Errorf("serialFromByID(%q) = %q, want %q", tc.name, got, tc.want)
+		if got := SerialFromPath(tc.name); got != tc.want {
+			t.Errorf("SerialFromPath(%q) = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
 
-// An explicit device path must be passed through untouched, so udev symlinks
-// and plain /dev/ttyACMn keep working
+// Explicit device path must be passed through untouched, so udev symlinks and plain /dev/ttyACMn keep working
 func TestResolveDevicePassesThroughExplicitPaths(t *testing.T) {
 	got, err := ResolveDevice("/dev/wio-alice", 0, 2)
 	if err != nil {

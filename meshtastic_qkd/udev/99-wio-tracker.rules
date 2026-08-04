@@ -1,11 +1,6 @@
-# Stable names for the two Wio Tracker L1 Pro nodes, keyed on USB serial.
-#
-# Optional: the Go tools already find the radios by serial via
-# /dev/serial/by-id, so these rules only buy you shorter paths.
-#
-#   sudo cp 99-wio-tracker.rules /etc/udev/rules.d/
-#   sudo udevadm control --reload-rules && sudo udevadm trigger
-#
-# Find your own serials with:  udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT
+# Stable names for the two Wio Tracker L1 Pro nodes, keyed on USB serial
+# sudo cp 99-wio-tracker.rules /etc/udev/rules.d/
+# sudo udevadm control --reload-rules && sudo udevadm trigger
+# Find your own serials with: udevadm info -q property -n /dev/ttyACM0 | grep ID_SERIAL_SHORT
 SUBSYSTEM=="tty", ATTRS{serial}=="4C5A0A2C4A3FBACB", SYMLINK+="wio-alice", MODE="0660", GROUP="dialout"
 SUBSYSTEM=="tty", ATTRS{serial}=="C253D40C7132B761", SYMLINK+="wio-bob",   MODE="0660", GROUP="dialout"

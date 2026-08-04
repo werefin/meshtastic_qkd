@@ -6,17 +6,14 @@ import (
 	"io"
 )
 
-// Meshtastic serial stream framing, confirmed against meshtastic/firmware
-// src/mesh/StreamAPI.cpp and the reference python implementation's
+// Meshtastic serial stream framing, confirmed against meshtastic/firmware src/mesh/StreamAPI.cpp and the reference python implementation
 const (
 	start1         = 0x94
 	start2         = 0xC3
-	headerLen      = 4
 	maxPayloadSize = 512
 )
 
-// WriteFrame wraps a protobuf-encoded payload in the START1/START2 header
-// and writes it to w
+// WriteFrame wraps a protobuf-encoded payload in the START1/START2 header and writes it to w
 func WriteFrame(w io.Writer, payload []byte) error {
 	if len(payload) > maxPayloadSize {
 		return fmt.Errorf("meshtastic: payload of %d bytes exceeds max %d", len(payload), maxPayloadSize)
@@ -36,8 +33,7 @@ func WriteFrame(w io.Writer, payload []byte) error {
 	return nil
 }
 
-// FrameReader resyncs on START1/START2 and yields payload bytes for each
-// valid frame it finds, ignoring stray debug-log bytes the device may emit
+// FrameReader resyncs on START1/START2 and yields payload bytes for each valid frame it finds, ignoring stray debug-log bytes the device may emit
 type FrameReader struct {
 	r *bufio.Reader
 }
@@ -46,8 +42,7 @@ func NewFrameReader(r io.Reader) *FrameReader {
 	return &FrameReader{r: bufio.NewReaderSize(r, 4096)}
 }
 
-// ReadFrame blocks until a complete, valid frame is read and returns its
-// payload
+// ReadFrame blocks until a complete, valid frame is read and returns its payload
 func (fr *FrameReader) ReadFrame() ([]byte, error) {
 	for {
 		b1, err := fr.r.ReadByte()

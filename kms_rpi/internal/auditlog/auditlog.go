@@ -1,5 +1,4 @@
-// Package auditlog writes an append-only JSON-lines log of key rotations and
-// message events
+// Package auditlog writes an append-only JSON-lines log of key rotations and message events
 package auditlog
 
 import (
@@ -47,8 +46,7 @@ func (l *Logger) Log(eventType, detail string) error {
 	return err
 }
 
-// Tail returns the last n events (or fewer if the log is shorter)
-// Simple and fine for a demo-scale audit log; not optimized for huge files
+// Tail returns the last n events (or fewer if the log is shorter) --> simple and fine for a demo-scale audit log; not optimized for huge files
 func (l *Logger) Tail(n int) ([]Event, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

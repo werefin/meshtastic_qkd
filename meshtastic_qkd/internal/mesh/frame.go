@@ -6,8 +6,7 @@ import (
 	"io"
 )
 
-// Stream framing per the firmware's StreamAPI.cpp:
-// 0x94 0xC3 <len MSB> <len LSB> <protobuf payload>
+// Stream framing per the firmware's StreamAPI.cpp: 0x94 0xC3 <len MSB> <len LSB> <protobuf payload>
 const (
 	start1         = 0x94
 	start2         = 0xC3
@@ -30,8 +29,7 @@ func writeFrame(w io.Writer, payload []byte) error {
 	return nil
 }
 
-// frameReader resyncs on START1/START2, skipping the plain-text debug logging
-// the firmware interleaves on the same port
+// frameReader resyncs on START1/START2, skipping the plain-text debug logging the firmware interleaves on the same port
 type frameReader struct{ r *bufio.Reader }
 
 func newFrameReader(r io.Reader) *frameReader {
@@ -53,7 +51,7 @@ func (fr *frameReader) readFrame() ([]byte, error) {
 			return nil, err
 		}
 		if b2 != start2 {
-			continue // false START1 - resync
+			continue // false START1 --> resync
 		}
 
 		var lenBytes [2]byte
@@ -62,7 +60,7 @@ func (fr *frameReader) readFrame() ([]byte, error) {
 		}
 		length := int(lenBytes[0])<<8 | int(lenBytes[1])
 		if length > maxPayloadSize {
-			continue // corrupt length - resync on the next START1
+			continue // corrupt length --> resync on the next START1
 		}
 
 		payload := make([]byte, length)

@@ -33,8 +33,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// A modified packet must be rejected outright - this is what makes tampering
-// on the LoRa link detectable rather than silently producing garbage
+// Modified packet must be rejected outright --> this is what makes tampering on the LoRa link detectable rather than silently producing garbage
 func TestTamperedCiphertextIsRejected(t *testing.T) {
 	key, aad := testKey(), []byte("key-id-1")
 
@@ -68,8 +67,7 @@ func TestWrongKeyIsRejected(t *testing.T) {
 	}
 }
 
-// The key_ID is the AAD, so a message cannot be passed off as having been
-// encrypted under a different QKD key
+// key_ID is the AAD, so a message cannot be passed off as having been encrypted under a different QKD key
 func TestWrongKeyIDIsRejected(t *testing.T) {
 	key := testKey()
 	blob, err := Encrypt(key, []byte("secret"), []byte("key-id-1"))

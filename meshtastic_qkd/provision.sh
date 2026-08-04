@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Key both radios with a QKD key and verify the link.
-#   ./provision.sh            take the next unused key
-#   ./provision.sh <key_ID>   reuse a specific key, does not consume
-#   ./provision.sh --verify   report what the radios hold now
+# Key both radios with a QKD key and verify the link
+# ./provision.sh            take the next unused key
+# ./provision.sh <key_ID>   reuse a specific key, does not consume
+# ./provision.sh --verify   report what the radios hold now
 
 set -euo pipefail
 
@@ -12,7 +12,13 @@ export PATH="$PATH:$HOME/.local/bin"
 CHANNEL_NAME="qkd"
 CHANNEL_INDEX=0
 
-die() { echo "error: $*" >&2; exit 1; }
+# Same line format as internal/log: timestamp [LEVEL] ROLE[id] [TAG] message
+log() { printf '%s [%s] PROVISION[%d] [%s] %s\n' "$(date '+%Y/%m/%d %H:%M:%S.%6N')" "$1" "$$" "$2" "$3"; }
+info() { log INFO "$1" "$2"; }
+die() { log ERROR ERR "$1" >&2; exit 1; }
+
+# eval reports its own exit status, so command must be checked separately
+take() { local out; out=$(go run ./cmd/qkdkey "$@") || return 1; eval "$out"; }
 
 command -v meshtastic >/dev/null || die "meshtastic CLI not found, install with: pipx install 'meshtastic[cli]'"
 command -v go >/dev/null || die "go not found"
@@ -20,64 +26,65 @@ command -v go >/dev/null || die "go not found"
 psk_of() { meshtastic --port "$1" --info 2>/dev/null | grep -oP '"psk": "\K[^"]+' | head -1; }
 
 if [ "${1:-}" = "--verify" ]; then
-    eval "$(go run ./cmd/qkdkey -devices)" || die "could not detect the nodes"
+    take -devices || die "could not detect the nodes"
     case "$QKD_NODE1$QKD_NODE2" in
         *"not detected"*) die "both radios must be plugged in" ;;
     esac
     a=$(psk_of "$QKD_NODE1")
     b=$(psk_of "$QKD_NODE2")
-    echo "node 1: ${a:-unreadable}"
-    echo "node 2: ${b:-unreadable}"
+    info PSK "node 1 holds ${a:-unreadable}"
+    info PSK "node 2 holds ${b:-unreadable}"
     [ -n "$a" ] && [ "$a" = "$b" ] || die "the radios hold different keys"
-    echo "both radios hold the same key"
+    info OK "both radios hold the same key"
     exit 0
 fi
 
-echo "1/4 taking a key from the pool"
+info KEY "[1/4]: taking a key from the pool"
 if [ -n "${1:-}" ]; then
-    eval "$(go run ./cmd/qkdkey -env -key-id "$1")" || die "no key with key_ID $1"
-    echo "    reusing key_ID $QKD_KEY_ID"
+    take -env -key-id "$1" || die "no key with key_ID $1"
+    info KEY "reusing key_ID $QKD_KEY_ID, pool cursor unchanged"
 else
-    eval "$(go run ./cmd/qkdkey -env)" || die "could not take a key"
-    echo "    took key_ID $QKD_KEY_ID"
+    take -env || die "could not take a key"
+    info KEY "took key_ID $QKD_KEY_ID"
 fi
 
 case "$QKD_NODE1$QKD_NODE2" in
     *"not detected"*) die "both radios must be plugged in, found $QKD_NODE1 $QKD_NODE2" ;;
 esac
-echo "    node 1 $(basename "$QKD_NODE1")"
-echo "    node 2 $(basename "$QKD_NODE2")"
+info CFG "node 1 $(basename "$QKD_NODE1")"
+info CFG "node 2 $(basename "$QKD_NODE2")"
 
-echo "2/4 writing the key into both radios, link is down between the writes"
+info PSK "[2/4]: writing the key into both radios, link is down between the writes"
 for node in "$QKD_NODE1" "$QKD_NODE2"; do
     meshtastic --port "$node" \
         --ch-index "$CHANNEL_INDEX" \
         --ch-set psk "base64:$QKD_KEY_B64" \
         --ch-set name "$CHANNEL_NAME" >/dev/null 2>&1 \
         || die "failed writing the key to $node"
-    echo "    keyed $(basename "$node")"
+    info PSK "keyed $(basename "$node")"
 done
 
 sleep 3   # both nodes reboot after a channel write
 
-echo "3/4 verifying"
+info PSK "[3/4]: reading both channels back"
 a=$(psk_of "$QKD_NODE1")
 b=$(psk_of "$QKD_NODE2")
 [ -n "$a" ] || die "could not read node 1 back"
-[ "$a" = "$b" ] || die "the radios ended up with different keys, run again"
-[ "$a" = "$QKD_KEY_B64" ] || die "the radios hold a key that is not the one written"
-echo "    both radios hold $QKD_KEY_ID"
+[ "$a" = "$b" ] || die "radios ended up with different keys, run again"
+[ "$a" = "$QKD_KEY_B64" ] || die "radios hold a key that is not the one written"
+info PSK "both radios hold key_ID $QKD_KEY_ID"
 
-echo "4/4 sending a test message"
+info SND "[4/4]: sending a test message"
 if go run ./cmd/meshchat -key-id "$QKD_KEY_ID" -timeout 45s -text "provisioned $(date +%H:%M:%S)"; then
-    echo
-    echo "ready. both radios hold QKD key $QKD_KEY_ID in flash."
-    echo "they can be unplugged. every packet on channel $CHANNEL_NAME is"
-    echo "AES-256 encrypted under that key, including phone app messages."
-    echo
-    echo "  send a visible message: meshtastic --port \$QKD_NODE1 --sendtext hello"
-    echo "  watch the other side:   meshtastic --port \$QKD_NODE2 --listen"
-    echo "  recheck the radios:     ./provision.sh --verify"
+    info OK "ready, both radios hold key_ID $QKD_KEY_ID in flash and can be unplugged"
+    info OK "every packet on channel $CHANNEL_NAME is AES-256 encrypted under it, phone app included"
+    # Resolved paths, not variable names: this runs as a subprocess so QKD_NODE1 and QKD_NODE2 do not exist in the caller's shell
+    info CFG "send a visible message: meshtastic --port $QKD_NODE1 --sendtext hello"
+    info CFG "watch the other side:   meshtastic --port $QKD_NODE2 --listen"
+    info CFG "recheck the radios:     ./provision.sh --verify"
+    info CFG "get the paths in your own shell: eval \$(go run ./cmd/qkdkey -devices)"
+    # Stable machine-readable last line for rotate.sh
+    echo "QKD_KEY_ID=$QKD_KEY_ID"
 else
     die "keys match but no message crossed, check antennas, range, and that no other client holds a port"
 fi

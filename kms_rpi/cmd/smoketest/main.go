@@ -27,7 +27,7 @@ func (p *pipeRW) Read(b []byte) (int, error)  { return p.r.Read(b) }
 func (p *pipeRW) Write(b []byte) (int, error) { return p.w.Write(b) }
 
 func main() {
-	// --- 1. AES-GCM roundtrip + tamper detection ---
+	// AES-GCM roundtrip + tamper detection
 	key := make([]byte, 32)
 	for i := range key {
 		key[i] = byte(i)
@@ -47,7 +47,7 @@ func main() {
 	}
 	fmt.Println("[OK] AES-GCM AAD tamper-detection")
 
-	// --- 2. Encode side: does Bridge.Send produce a well-formed frame? ---
+	// Encode side: does Bridge.Send produce a well-formed frame?
 	var sendBuf bytes.Buffer
 	sendBridge := meshtastic.NewBridge(&sendBuf, meshtastic.Config{})
 	must(sendBridge.Send(meshtastic.PortNumCiphertext, blob))
@@ -90,7 +90,6 @@ func main() {
 	}
 	fmt.Println("[OK] Encoded MeshPacket/Data fields parse back correctly")
 
-	// --- 3
 	fromRadioW := pbwire.NewWriter()
 	fromRadioW.BytesField(2, packetField.Raw) // FromRadio.packet = 2
 	fromRadioBytes := fromRadioW.Bytes()
@@ -127,7 +126,7 @@ func main() {
 		panic("timed out waiting for ReceiveLoop to decode the frame")
 	}
 
-	// --- 4. meshadmin: MyNodeInfo parsing ---
+	// meshadmin: MyNodeInfo parsing
 	myNodeInfoW := pbwire.NewWriter()
 	innerMyNodeInfo := pbwire.NewWriter()
 	innerMyNodeInfo.VarintField(1, 12345)              // MyNodeInfo.my_node_num
@@ -138,7 +137,7 @@ func main() {
 	}
 	fmt.Println("[OK] meshadmin: ParseMyNodeInfo extracts my_node_num")
 
-	// --- 5. meshadmin: get_channel_request encodes as a Data(ADMIN_APP) payload ---
+	// meshadmin: get_channel_request encodes as a Data(ADMIN_APP) payload
 	getReq := meshadmin.BuildGetChannelRequest(0)
 	getReqFields, err := pbwire.Parse(getReq)
 	must(err)
@@ -148,7 +147,7 @@ func main() {
 	}
 	fmt.Println("[OK] meshadmin: BuildGetChannelRequest wraps AdminMessage in Data(ADMIN_APP)")
 
-	// --- 6. meshadmin: synthetic get_channel_response -> ParseAdminResponse ---
+	// meshadmin: synthetic get_channel_response --> ParseAdminResponse
 	settingsW := pbwire.NewWriter()
 	fakePSK := bytes.Repeat([]byte{0xAB}, 32)
 	settingsW.BytesField(2, fakePSK)             // ChannelSettings.psk
@@ -177,7 +176,7 @@ func main() {
 	}
 	fmt.Println("[OK] meshadmin: ParseAdminResponse extracts channel PSK/name/role + session_passkey")
 
-	// --- 7. meshadmin: BuildSetChannelPSK with our real 32-byte QKD-shaped key ---
+	// meshadmin: BuildSetChannelPSK with our real 32-byte QKD-shaped key
 	qkdShapedKey := make([]byte, 32)
 	for i := range qkdShapedKey {
 		qkdShapedKey[i] = byte(200 + i)
@@ -218,14 +217,14 @@ func main() {
 	}
 	fmt.Println("[OK] meshadmin: BuildSetChannelPSK correctly embeds a 32-byte QKD key as ChannelSettings.psk (AES256)")
 
-	// --- 8. meshadmin: reject wrong-size keys (must be 16 or 32 bytes) ---
+	// meshadmin: reject wrong-size keys (must be 16 or 32 bytes)
 	_, err = meshadmin.BuildSetChannelPSK(0, make([]byte, 24), "", 1, fakeSessionPasskey)
 	if err == nil {
 		panic("BuildSetChannelPSK: expected an error for a 24-byte key, got none")
 	}
 	fmt.Println("[OK] meshadmin: rejects non-16/32-byte keys")
 
-	// --- 9. qkdbox.CSVKeySource: base64-encoded CSV, shared Alice/Bob usage ---
+	// qkdbox.CSVKeySource: base64-encoded CSV, shared Alice/Bob usage
 	csvKey1 := make([]byte, 32)
 	csvKey2 := make([]byte, 32)
 	for i := range csvKey1 {
@@ -258,8 +257,7 @@ func main() {
 		panic("GetNewKey should have advanced the cursor")
 	}
 
-	// Bob's side: GetKeyByID looks the SAME key up by ID, on the SAME
-	// shared instance - simulating one shared CSV for the single-Pi design
+	// Bob's side: GetKeyByID looks the SAME key up by ID, on the SAME shared instance --> simulating one shared CSV for the single-Pi design
 	bobKey, err := src.GetKeyByID("k001")
 	must(err)
 	aliceBytes, err := aliceKey.Bytes()
@@ -280,7 +278,6 @@ func main() {
 	}
 	fmt.Println("[OK] qkdbox.CSVKeySource: errors cleanly once keys are exhausted")
 
-	// --- 10
 	poolKey := make([]byte, 32)
 	_, err = rand.Read(poolKey)
 	must(err)
@@ -288,9 +285,9 @@ func main() {
 	realKey := make([]byte, 32)
 	_, err = rand.Read(realKey)
 	must(err)
-	realKeyID := "skqci-test-id-0001"
+	realKeyID := "pool-test-id-0001"
 
-	wrapped := skqciWrapKey(poolKey, base64.StdEncoding.EncodeToString(realKey), realKeyID)
+	wrapped := poolWrapKey(poolKey, base64.StdEncoding.EncodeToString(realKey), realKeyID)
 
 	poolKeyFile, err := os.CreateTemp("", "pool-key-*.txt")
 	must(err)
@@ -300,7 +297,7 @@ func main() {
 	must(poolKeyFile.Close())
 
 	csvContent2 := fmt.Sprintf("key_ID,key_b64\n%s,%s\n", realKeyID, wrapped)
-	csvFile2, err := os.CreateTemp("", "skqci-keys-*.csv")
+	csvFile2, err := os.CreateTemp("", "pool-keys-*.csv")
 	must(err)
 	defer os.Remove(csvFile2.Name())
 	_, err = csvFile2.WriteString(csvContent2)
@@ -320,16 +317,15 @@ func main() {
 	unwrappedBytes, err := unwrappedKey.Bytes()
 	must(err)
 	if !bytes.Equal(unwrappedBytes, realKey) {
-		panic("skQCI-style unwrap didn't reproduce the original 32-byte key")
+		panic("the key source-style unwrap didn't reproduce the original 32-byte key")
 	}
-	fmt.Println("[OK] qkdbox.CSVKeySource + PoolKeyPath: skQCI's exact wrap scheme unwraps correctly")
+	fmt.Println("[OK] qkdbox.CSVKeySource + PoolKeyPath: the exact wrap scheme unwraps correctly")
 
 	fmt.Println("\nAll smoke tests passed.")
 }
 
-// skqciWrapKey replicates app.py's _wrap_key exactly, for testing our Go
-// unwrap against a known-correct reference implementation of the scheme (not
-func skqciWrapKey(poolKey []byte, keyB64 string, keyID string) string {
+// poolWrapKey replicates the source wrap scheme exactly, for testing our Go unwrap against a known-correct reference implementation of the scheme
+func poolWrapKey(poolKey []byte, keyB64 string, keyID string) string {
 	block, err := aes.NewCipher(poolKey)
 	if err != nil {
 		panic(err)

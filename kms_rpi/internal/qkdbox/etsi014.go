@@ -1,5 +1,4 @@
-// Package qkdbox implements a client for the ETSI GS QKD 014 REST API, which is
-// what the QKD box's KMS exposes for key retrieval
+// Package qkdbox implements a client for the ETSI GS QKD 014 REST API, which is what the QKD box's KMS exposes for key retrieval
 package qkdbox
 
 import (
@@ -101,8 +100,7 @@ func (c *Client) GetNewKey(numberOfKeys int) (Key, error) {
 	return firstKeyFromResponse(resp, "")
 }
 
-// GetKeyByID calls dec_keys as the SLAVE SAE, given a key_ID received
-// out-of-band from the master
+// GetKeyByID calls dec_keys as the SLAVE SAE, given a key_ID received out-of-band from the master
 func (c *Client) GetKeyByID(keyID string) (Key, error) {
 	u := fmt.Sprintf("%s/%s/dec_keys?key_ID=%s",
 		c.baseURL, url.PathEscape(c.remoteSAEID), url.QueryEscape(keyID))

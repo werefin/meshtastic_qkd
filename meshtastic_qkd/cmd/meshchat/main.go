@@ -1,12 +1,5 @@
-// Command meshchat encrypts a message under a QKD key, sends it over LoRa
-// from one Wio Tracker, receives it on the other and decrypts it
-//
-//	go run ./cmd/meshchat -key-id <uuid>
-//	go run ./cmd/meshchat -mode listen -key-id <uuid>
-//	go run ./cmd/meshchat -mode send   -key-id <uuid> -text "hello"
-//
-// This is a second AES-256-GCM layer on top of the Meshtastic channel's own
-// encryption; with the same key loaded as the channel PSK, both are QKD-keyed
+// Command meshchat encrypts a message under a QKD key, sends it over LoRa from one Wio Tracker, receives it on the other and decrypts it
+// Second AES-256-GCM layer on top of the Meshtastic channel's own encryption; with the same key loaded as the channel PSK, both are QKD-keyed
 package main
 
 import (
@@ -14,8 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"qkdmesh/internal/aesgcm"
@@ -24,15 +15,7 @@ import (
 	"qkdmesh/internal/qkdpool"
 )
 
-// Local snapshot of the skQCI pool - see cmd/qkdkey/defaults.go
-const (
-	defaultCSV     = "keys/qkd_keys.csv"
-	defaultPoolKey = "keys/.pool_key"
-	defaultState   = "state/pool_cursor.json"
-)
-
-// lg is the top-level logger; per-node loggers derive from it with With so
-// their writes stay serialized
+// lg is the top-level logger; per-node loggers derive from it with With so their writes stay serialized
 var lg *qkdlog.Logger
 
 type received struct {
@@ -49,9 +32,9 @@ func main() {
 	keyID := flag.String("key-id", "", "key_ID to use; defaults to consuming the next unused key")
 	channel := flag.Uint("channel", 0, "Meshtastic channel index")
 	timeout := flag.Duration("timeout", 60*time.Second, "how long to wait for the message")
-	csvPath := flag.String("csv", defaultCSV, "skQCI key pool CSV")
-	poolKeyPath := flag.String("pool-key", defaultPoolKey, "skQCI .pool_key")
-	statePath := flag.String("state", defaultState, "pool cursor state file")
+	csvPath := flag.String("csv", qkdpool.DefaultCSV, "key pool CSV")
+	poolKeyPath := flag.String("pool-key", qkdpool.DefaultPoolKey, "pool wrapping key")
+	statePath := flag.String("state", qkdpool.DefaultState, "pool cursor state file")
 	debug := flag.Bool("debug", false, "log every packet and frame the nodes send us")
 	flag.Parse()
 
@@ -115,19 +98,9 @@ func resolve(flagValue string, index, want int) string {
 		fatal(qkdlog.TagCfg, "%v", err)
 	}
 	if flagValue == "auto" {
-		lg.Info(qkdlog.TagCfg, "auto-detected node %d by USB serial: %s", index+1, nodeID(path))
+		lg.Info(qkdlog.TagCfg, "auto-detected node %d by USB serial: %s", index+1, mesh.SerialFromPath(path))
 	}
 	return path
-}
-
-// nodeID is the USB serial for by-id paths, the device name otherwise
-func nodeID(devicePath string) string {
-	base := filepath.Base(devicePath)
-	base = strings.TrimSuffix(base, "-if00")
-	if i := strings.LastIndex(base, "_"); i >= 0 && i+1 < len(base) {
-		return base[i+1:]
-	}
-	return base
 }
 
 // runDemo drives both radios: transmit on one, receive and decrypt on the other
@@ -142,38 +115,38 @@ func runDemo(key qkdpool.Key, alicePort, bobPort, text string, channel uint32, t
 	defer closeBob()
 
 	inbox := make(chan received, 4)
-	go listenFor(bobBridge, key, inbox, "RECEIVER", nodeID(bobPort), debug)
+	go listenFor(bobBridge, key, inbox, "RECEIVER", mesh.SerialFromPath(bobPort), debug)
 
-	// The sender's stream must be drained too: the handshake makes the firmware
-	// dump its config, and an unread tty buffer stalls the node before it sends
-	go listenFor(aliceBridge, key, nil, "SENDER", nodeID(alicePort), debug)
+	// Sender's stream must be drained too: handshake makes the firmware dump its config, and an unread tty buffer stalls the node before it sends
+	go listenFor(aliceBridge, key, nil, "SENDER", mesh.SerialFromPath(alicePort), debug)
 
 	// Let the receiver finish its config download so we aren't racing it
 	lg.Info(qkdlog.TagCfg, "waiting 2s for both nodes to finish their config exchange")
 	time.Sleep(2 * time.Second)
 
-	blob, err := aesgcm.Encrypt(key.Bytes, []byte(text), []byte(key.ID))
-	if err != nil {
-		fatal(qkdlog.TagCrypto, "encrypting under key_ID %s: %v", key.ID, err)
-	}
-	lg.Info(qkdlog.TagCrypto, "encrypted %d bytes of plaintext into %d bytes (12B nonce + ciphertext + 16B GCM tag), AAD=key_ID",
-		len(text), len(blob))
-
-	fmt.Printf("\n  plaintext   %q (%d bytes)\n", text, len(text))
-	fmt.Printf("  ciphertext  %s\n", hex.EncodeToString(blob))
-	fmt.Printf("              ^ this is what goes over the air\n\n")
-
+	blob := encrypt(key, text)
 	if err := aliceBridge.Send(mesh.PortNumCiphertext, blob); err != nil {
 		fatal(qkdlog.TagSend, "transmitting on port %d: %v", mesh.PortNumCiphertext, err)
 	}
 	lg.Info(qkdlog.TagSend, "transmitted %d bytes on port %d (PRIVATE_APP) via %s, awaiting reception for up to %s",
-		len(blob), mesh.PortNumCiphertext, nodeID(alicePort), timeout)
+		len(blob), mesh.PortNumCiphertext, mesh.SerialFromPath(alicePort), timeout)
 
 	waitForMessage(inbox, key, text, timeout)
 }
 
-// waitForMessage blocks until our message arrives. Stale packets the node
-// replays on reconnect are noise, not a verdict
+// encrypt seals text under the key and logs what actually goes over the air
+func encrypt(key qkdpool.Key, text string) []byte {
+	blob, err := aesgcm.Encrypt(key.Bytes, []byte(text), []byte(key.ID))
+	if err != nil {
+		fatal(qkdlog.TagCrypto, "encrypting under key_ID %s: %v", key.ID, err)
+	}
+	lg.Info(qkdlog.TagCrypto, "plaintext %q (%d bytes)", text, len(text))
+	lg.Info(qkdlog.TagCrypto, "sealed into %d bytes: 12B nonce + ciphertext + 16B GCM tag, AAD=key_ID", len(blob))
+	lg.Info(qkdlog.TagCrypto, "on the air %s", hex.EncodeToString(blob))
+	return blob
+}
+
+// waitForMessage blocks until our message arrives --> stale packets the node replays on reconnect are noise, not a verdict
 func waitForMessage(inbox <-chan received, key qkdpool.Key, want string, timeout time.Duration) {
 	deadline := time.After(timeout)
 	undecryptable, mismatched := 0, 0
@@ -191,21 +164,18 @@ func waitForMessage(inbox <-chan received, key qkdpool.Key, want string, timeout
 				lg.Warn(qkdlog.TagRecv, "discarding older buffered message (%d so far): %q",
 					mismatched, string(r.plaintext))
 			default:
-				lg.Info(qkdlog.TagOK, "round trip complete under QKD key_ID %s", key.ID)
-				fmt.Printf("\n  received    %q\n", string(r.plaintext))
-				fmt.Printf("\nRESULT: PASS - the message crossed the LoRa link and decrypted under QKD key_ID %s\n\n", key.ID)
+				lg.Info(qkdlog.TagRecv, "received %q", string(r.plaintext))
+				lg.Info(qkdlog.TagOK, "PASS: message crossed the LoRa link and decrypted under key_ID %s", key.ID)
 				return
 			}
 
 		case <-deadline:
-			lg.Error(qkdlog.TagErr, "timed out after %s: %d packet(s) failed to decrypt, %d were older messages",
-				timeout, undecryptable, mismatched)
-			fmt.Printf("\nRESULT: TIMEOUT - our message did not arrive within %s.\n", timeout)
+			lg.Error(qkdlog.TagErr, "TIMEOUT: our message did not arrive within %s", timeout)
 			if undecryptable > 0 || mismatched > 0 {
-				fmt.Printf("(Traffic did arrive, so the radio link works - suspect the key, not the RF path.)\n")
+				lg.Error(qkdlog.TagErr, "%d packet(s) failed to decrypt, %d were older messages, so the link works and the key is the suspect",
+					undecryptable, mismatched)
 			}
-			fmt.Printf("Check: both nodes on the same region and modem preset, both holding the same\n")
-			fmt.Printf("channel PSK, antennas attached, and no other Meshtastic client on either port.\n\n")
+			lg.Error(qkdlog.TagErr, "check both nodes share region, preset and channel PSK, antennas are attached, no other client holds a port")
 			os.Exit(1)
 		}
 	}
@@ -215,23 +185,15 @@ func runSend(key qkdpool.Key, port, text string, channel uint32) {
 	bridge, closePort := openNode(port, channel, "SENDER")
 	defer closePort()
 
-	// Same as runDemo: the config dump needs somewhere to go
-	go listenFor(bridge, key, nil, "SENDER", nodeID(port), false)
+	// Same as runDemo: config dump needs somewhere to go
+	go listenFor(bridge, key, nil, "SENDER", mesh.SerialFromPath(port), false)
 
-	blob, err := aesgcm.Encrypt(key.Bytes, []byte(text), []byte(key.ID))
-	if err != nil {
-		fatal(qkdlog.TagCrypto, "encrypting: %v", err)
-	}
-	lg.Info(qkdlog.TagCrypto, "encrypted %d bytes into %d bytes under key_ID %s", len(text), len(blob), key.ID)
-
+	blob := encrypt(key, text)
 	if err := bridge.Send(mesh.PortNumCiphertext, blob); err != nil {
 		fatal(qkdlog.TagSend, "transmitting: %v", err)
 	}
-	lg.Info(qkdlog.TagSend, "transmitted %d bytes on port %d via %s", len(blob), mesh.PortNumCiphertext, nodeID(port))
-
-	fmt.Printf("\n  plaintext   %q\n  ciphertext  %s\n", text, hex.EncodeToString(blob))
-	fmt.Printf("\nSent under key_ID %s. Decrypt it on the other side with:\n", key.ID)
-	fmt.Printf("  go run ./cmd/meshchat -mode listen -key-id %s\n\n", key.ID)
+	lg.Info(qkdlog.TagSend, "transmitted %d bytes on port %d via %s", len(blob), mesh.PortNumCiphertext, mesh.SerialFromPath(port))
+	lg.Info(qkdlog.TagOK, "sent under key_ID %s, receive it with: go run ./cmd/meshchat -mode listen -key-id %s", key.ID, key.ID)
 }
 
 func runListen(key qkdpool.Key, port string, channel uint32, timeout time.Duration, debug bool) {
@@ -239,7 +201,7 @@ func runListen(key qkdpool.Key, port string, channel uint32, timeout time.Durati
 	defer closePort()
 
 	inbox := make(chan received, 4)
-	go listenFor(bridge, key, inbox, "RECEIVER", nodeID(port), debug)
+	go listenFor(bridge, key, inbox, "RECEIVER", mesh.SerialFromPath(port), debug)
 
 	lg.Info(qkdlog.TagRecv, "listening on port %d for up to %s", mesh.PortNumCiphertext, timeout)
 
@@ -251,8 +213,7 @@ func runListen(key qkdpool.Key, port string, channel uint32, timeout time.Durati
 				lg.Warn(qkdlog.TagCrypto, "packet did not decrypt under key_ID %s: %v", key.ID, r.err)
 				continue
 			}
-			lg.Info(qkdlog.TagOK, "decrypted message under key_ID %s", key.ID)
-			fmt.Printf("\n  received    %q   (key_ID %s)\n\n", string(r.plaintext), key.ID)
+			lg.Info(qkdlog.TagOK, "received %q under key_ID %s", string(r.plaintext), key.ID)
 		case <-deadline:
 			fatal(qkdlog.TagErr, "timed out after %s with nothing decryptable received", timeout)
 		}
@@ -261,7 +222,7 @@ func runListen(key qkdpool.Key, port string, channel uint32, timeout time.Durati
 
 // openNode opens a port, performs the handshake, returns a bridge and closer
 func openNode(device string, channel uint32, role string) (*mesh.Bridge, func()) {
-	id := nodeID(device)
+	id := mesh.SerialFromPath(device)
 	lg.Info(qkdlog.TagCfg, "%s: opening serial port %s", role, device)
 
 	f, err := mesh.OpenSerial(device)
@@ -299,7 +260,7 @@ func listenFor(bridge *mesh.Bridge, key qkdpool.Key, inbox chan<- received, role
 	err := bridge.ReceiveLoop(func(portNum uint64, payload []byte) {
 		if portNum != mesh.PortNumCiphertext {
 			if debug {
-				nl.Info(qkdlog.TagRecv, "packet on port %d (%d bytes) - not ours", portNum, len(payload))
+				nl.Info(qkdlog.TagRecv, "packet on port %d (%d bytes) --> not ours", portNum, len(payload))
 			}
 			return
 		}
@@ -310,8 +271,7 @@ func listenFor(bridge *mesh.Bridge, key qkdpool.Key, inbox chan<- received, role
 			nl.Info(qkdlog.TagCrypto, "decrypted %d bytes under key_ID %s, GCM tag verified", len(plaintext), key.ID)
 		}
 		if inbox == nil {
-			// Never block: a full channel would stop this loop reading the port,
-			// which is the stall this listener exists to prevent
+			// Never block: full channel would stop this loop reading the port, which is the stall this listener exists to prevent
 			return
 		}
 		inbox <- received{plaintext: plaintext, err: err}

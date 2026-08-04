@@ -9,8 +9,7 @@ import (
 	"unsafe"
 )
 
-// OpenSerial opens the USB-CDC port in raw 8N1. Baud is a formality over CDC
-// but is set anyway. Only one process may hold the port at a time
+// OpenSerial opens the USB-CDC port in raw 8N1, baud is a formality over CDC but is set anyway; only one process may hold the port at a time
 func OpenSerial(devicePath string) (*os.File, error) {
 	f, err := os.OpenFile(devicePath, os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -27,8 +26,7 @@ func OpenSerial(devicePath string) (*os.File, error) {
 	}
 
 	// Raw mode: no canonical processing, no echo, no signal characters
-	term.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP |
-		syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
+	term.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP | syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
 	term.Oflag &^= syscall.OPOST
 	term.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ICANON | syscall.ISIG | syscall.IEXTEN
 	term.Cflag &^= syscall.CSIZE | syscall.PARENB

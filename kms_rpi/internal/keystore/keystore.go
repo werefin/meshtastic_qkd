@@ -1,5 +1,4 @@
-// Package keystore holds the active symmetric key, a short rotation history
-// for the dashboard, and enough state to survive a restart
+// Package keystore holds the active symmetric key, a short rotation history for the dashboard, and enough state to survive a restart
 package keystore
 
 import (
@@ -85,16 +84,6 @@ func (s *Store) History() []HistoryEntry {
 	out := make([]HistoryEntry, len(s.history))
 	copy(out, s.history)
 	return out
-}
-
-// Age returns how long the active key has been in service
-func (s *Store) Age() (time.Duration, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.active == nil {
-		return 0, fmt.Errorf("keystore: no active key set")
-	}
-	return time.Since(s.active.CreatedAt), nil
 }
 
 func (s *Store) persist() error {

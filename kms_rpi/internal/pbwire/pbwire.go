@@ -1,5 +1,4 @@
-// Package pbwire implements just enough of the protobuf wire format for the
-// few Meshtastic messages this project builds and parses
+// Package pbwire implements just enough of the protobuf wire format for few Meshtastic messages this project builds and parses
 package pbwire
 
 import (
@@ -16,7 +15,6 @@ const (
 	WireFixed32 = 5
 )
 
-// ---------------------------------------------------------------------
 // Encoding
 
 // Writer builds up a protobuf message body field by field
@@ -59,7 +57,6 @@ func (w *Writer) BytesField(fieldNum int, data []byte) {
 	w.buf.Write(data)
 }
 
-// ---------------------------------------------------------------------
 // Decoding
 
 // Field is one decoded (fieldNum, wireType, rawValue) triple

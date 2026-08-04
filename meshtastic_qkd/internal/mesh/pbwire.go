@@ -1,5 +1,5 @@
-// Minimal protobuf wire format - enough for the few Meshtastic messages used
-// here, with no dependencies. Wire types: 0 varint, 2 bytes, 5 fixed32
+// Minimal protobuf wire format --> enough for few Meshtastic messages used here, with no dependencies
+// Wire types: 0 varint, 2 bytes, 5 fixed32
 package mesh
 
 import (
@@ -58,8 +58,7 @@ type field struct {
 	Raw      []byte // set for wire type 2
 }
 
-// parse returns a message's top-level fields. Unknown fields come back like
-// any other, so unmodelled parts of Meshtastic's messages are simply ignored
+// parse returns a message's top-level fields --> unknown fields come back like any other, so unmodelled parts of Meshtastic's messages are simply ignored
 func parse(buf []byte) ([]field, error) {
 	var fields []field
 
@@ -101,7 +100,7 @@ func parse(buf []byte) ([]field, error) {
 			f.Varint = uint64(binary.LittleEndian.Uint32(buf[:4]))
 			buf = buf[4:]
 
-		case 1: // fixed64 - not used here, but must be skipped correctly
+		case 1: // fixed64 --> not used here, but must be skipped correctly
 			if len(buf) < 8 {
 				return nil, fmt.Errorf("pbwire: truncated fixed64 in field %d", f.Number)
 			}

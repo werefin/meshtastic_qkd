@@ -1,5 +1,4 @@
-// Package meshtastic carries ciphertext over a node's USB serial Stream API,
-// on the PRIVATE_APP port 256 so it cannot collide with built-in apps
+// Package meshtastic carries ciphertext over a node's USB serial Stream API, on the PRIVATE_APP port 256 so it cannot collide with built-in apps
 package meshtastic
 
 import (
@@ -18,8 +17,7 @@ const (
 // BroadcastAddr is the special "to" node address meaning "send to the whole channel"
 const BroadcastAddr = 0xFFFFFFFF
 
-// DefaultHopLimit matches the firmware's default; hop_limit 0 reaches direct
-// neighbours but is never relayed
+// DefaultHopLimit matches the firmware's default; hop_limit 0 reaches direct neighbours but is never relayed
 const DefaultHopLimit = 3
 
 // Bridge wraps an open serial connection to one local Meshtastic node
@@ -34,8 +32,7 @@ type Bridge struct {
 	packetID uint32
 }
 
-// nextPacketID returns a non-zero, non-repeating ID. Nodes deduplicate on
-// (from, id), so a constant id risks receivers discarding our traffic
+// nextPacketID returns a non-zero, non-repeating ID. Nodes deduplicate on (from, id), so a constant id risks receivers discarding our traffic
 func (b *Bridge) nextPacketID() uint32 {
 	b.idMu.Lock()
 	defer b.idMu.Unlock()
@@ -47,8 +44,7 @@ func (b *Bridge) nextPacketID() uint32 {
 	return b.packetID
 }
 
-// StartClientSession sends want_config_id. NOT optional for receiving: the
-// firmware streams nothing to a client until it sees one
+// StartClientSession sends want_config_id. NOT optional for receiving: firmware streams nothing to a client until it sees one
 func (b *Bridge) StartClientSession(nonce uint32) error {
 	w := pbwire.NewWriter()
 	w.VarintField(3, uint64(nonce)) // ToRadio.want_config_id
@@ -72,40 +68,26 @@ func NewBridge(rw io.ReadWriter, cfg Config) *Bridge {
 	}
 }
 
-// Send wraps payload in a Data(portNum)->MeshPacket->ToRadio chain and writes
-// it as one framed packet
+// Send wraps payload in a Data(portNum) --> MeshPacket --> ToRadio chain and writes it as one framed packet
 func (b *Bridge) Send(portNum uint64, payload []byte) error {
-	data := encodeData(portNum, payload)
-	packet := encodeMeshPacket(b.toAddr, uint32(b.channel), b.nextPacketID(), data)
-	toRadio := encodeToRadio(packet)
-
-	b.writeMu.Lock()
-	defer b.writeMu.Unlock()
-	return WriteFrame(b.rw, toRadio)
+	return b.SendTo(b.toAddr, portNum, payload)
 }
 
-// SendTo is like Send, but overrides the destination node address instead of
-// using the bridge's configured default (normally BroadcastAddr)
+// SendTo overrides the destination, needed for admin messages which must target a specific node rather than the whole channel
 func (b *Bridge) SendTo(to uint32, portNum uint64, payload []byte) error {
 	data := encodeData(portNum, payload)
 	packet := encodeMeshPacket(to, uint32(b.channel), b.nextPacketID(), data)
-	toRadio := encodeToRadio(packet)
-
-	b.writeMu.Lock()
-	defer b.writeMu.Unlock()
-	return WriteFrame(b.rw, toRadio)
+	return b.SendRawToRadio(encodeToRadio(packet))
 }
 
-// SendRawToRadio writes an already-encoded ToRadio protobuf directly,
-// bypassing the Data/MeshPacket wrapping
+// SendRawToRadio writes an already-encoded ToRadio protobuf directly, bypassing the Data/MeshPacket wrapping
 func (b *Bridge) SendRawToRadio(toRadioBytes []byte) error {
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
 	return WriteFrame(b.rw, toRadioBytes)
 }
 
-// ReceiveLoop blocks reading frames and calls onPacket(portNum, payload) for
-// every decodable Data packet, regardless of port
+// ReceiveLoop blocks reading frames and calls onPacket(portNum, payload) for every decodable Data packet, regardless of port
 func (b *Bridge) ReceiveLoop(onPacket func(portNum uint64, payload []byte), onOtherFrame func(frame []byte)) error {
 	for {
 		frame, err := b.reader.ReadFrame()
@@ -124,8 +106,7 @@ func (b *Bridge) ReceiveLoop(onPacket func(portNum uint64, payload []byte), onOt
 	}
 }
 
-// ---------------------------------------------------------------------
-// Encoding: Data -> MeshPacket -> ToRadio
+// Encoding: Data --> MeshPacket --> ToRadio
 
 // encodeData builds meshtastic.Data{ portnum: 1, payload: 2 }
 func encodeData(portNum uint64, payload []byte) []byte {
@@ -135,8 +116,7 @@ func encodeData(portNum uint64, payload []byte) []byte {
 	return w.Bytes()
 }
 
-// encodeMeshPacket leaves "from" unset - the firmware fills it in. id and
-// hop_limit are set because the reference Python client sets them on every packet
+// encodeMeshPacket leaves "from" unset --> firmware fills it in, id and hop_limit are set because the reference Python client sets them on every packet
 func encodeMeshPacket(to uint32, channel uint32, id uint32, decodedData []byte) []byte {
 	w := pbwire.NewWriter()
 	w.Fixed32Field(2, to)
@@ -154,11 +134,9 @@ func encodeToRadio(meshPacket []byte) []byte {
 	return w.Bytes()
 }
 
-// ---------------------------------------------------------------------
-// Decoding: FromRadio -> MeshPacket -> Data
+// Decoding: FromRadio --> MeshPacket --> Data
 
-// decodeFromRadioData parses a raw FromRadio frame and, if it contains a
-// MeshPacket with a decoded Data payload, returns that Data's portnum and
+// decodeFromRadioData parses a raw FromRadio frame and, if it contains a MeshPacket with a decoded Data payload
 func decodeFromRadioData(frame []byte) (portNum uint64, payload []byte, ok bool) {
 	fromRadioFields, err := pbwire.Parse(frame)
 	if err != nil {

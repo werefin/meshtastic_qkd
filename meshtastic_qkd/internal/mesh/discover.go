@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// byIDDir holds one symlink per USB serial device, named after the device
-// itself, so the name survives replugging and re-enumeration
+// byIDDir holds one symlink per USB serial device, named after the device itself, so the name survives replugging and re-enumeration
 const byIDDir = "/dev/serial/by-id"
 
 type Node struct {
@@ -17,15 +16,12 @@ type Node struct {
 	Serial string
 }
 
-func (n Node) String() string { return fmt.Sprintf("%s (%s)", n.Serial, n.Path) }
-
-// DiscoverNodes lists attached Wio Trackers sorted by serial, so the same
-// radio always lands in the same position whatever order they were plugged in
+// DiscoverNodes lists attached Wio Trackers sorted by serial, so the same radio always lands in the same position whatever order they were plugged in
 func DiscoverNodes() ([]Node, error) {
 	entries, err := os.ReadDir(byIDDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("mesh: %s does not exist - no USB serial devices are attached", byIDDir)
+			return nil, fmt.Errorf("mesh: %s does not exist --> no USB serial devices are attached", byIDDir)
 		}
 		return nil, fmt.Errorf("mesh: reading %s: %w", byIDDir, err)
 	}
@@ -38,7 +34,7 @@ func DiscoverNodes() ([]Node, error) {
 		}
 		nodes = append(nodes, Node{
 			Path:   filepath.Join(byIDDir, name),
-			Serial: serialFromByID(name),
+			Serial: SerialFromPath(name),
 		})
 	}
 
@@ -46,7 +42,9 @@ func DiscoverNodes() ([]Node, error) {
 	return nodes, nil
 }
 
-func serialFromByID(name string) string {
+// SerialFromPath extracts the USB serial from a by-id path or name, and falls back to the base name for anything else
+func SerialFromPath(devicePath string) string {
+	name := filepath.Base(devicePath)
 	trimmed := strings.TrimSuffix(name, "-if00")
 	if i := strings.LastIndex(trimmed, "_"); i >= 0 && i+1 < len(trimmed) {
 		return trimmed[i+1:]
@@ -54,8 +52,7 @@ func serialFromByID(name string) string {
 	return name
 }
 
-// ResolveDevice picks the index'th discovered node when flagValue is "auto",
-// otherwise passes the value through so udev symlinks still work
+// ResolveDevice picks the index discovered node when flagValue is "auto", otherwise passes the value through so udev symlinks still work
 func ResolveDevice(flagValue string, index int, want int) (string, error) {
 	if flagValue != "auto" {
 		return flagValue, nil
@@ -66,9 +63,8 @@ func ResolveDevice(flagValue string, index int, want int) (string, error) {
 		return "", err
 	}
 	if len(nodes) < want {
-		return "", fmt.Errorf("mesh: found %d Wio Tracker node(s), need %d: %s\n"+
-			"check that both are plugged in and powered - a node that dropped off USB "+
-			"will not appear here", len(nodes), want, describe(nodes))
+		return "", fmt.Errorf("mesh: found %d Wio Tracker node(s), need %d (%s), check both are plugged in and powered",
+			len(nodes), want, describe(nodes))
 	}
 	return nodes[index].Path, nil
 }

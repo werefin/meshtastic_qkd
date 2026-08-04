@@ -1,5 +1,4 @@
-// Package meshadmin builds Meshtastic's AdminMessage chain, specifically the
-// get_channel/set_channel exchange that pushes a QKD key into a channel PSK
+// Package meshadmin builds Meshtastic's AdminMessage chain, specifically the get_channel/set_channel exchange that pushes a QKD key into a channel PSK
 package meshadmin
 
 import (
@@ -12,20 +11,10 @@ import (
 const PortNumAdmin = 6
 
 const (
-	channelRolePrimary   = 1
-	channelRoleSecondary = 2
+	channelRolePrimary = 1
 )
 
-// BuildWantConfig builds a ToRadio{want_config_id} - the standard handshake a
-// client sends right after connecting, which makes the node reply with (among
-func BuildWantConfig(nonce uint32) []byte {
-	w := pbwire.NewWriter()
-	w.VarintField(3, uint64(nonce)) // ToRadio.want_config_id
-	return w.Bytes()
-}
-
-// ParseMyNodeInfo checks a raw FromRadio frame for FromRadio.my_info and
-// returns its my_node_num if present
+// ParseMyNodeInfo checks a raw FromRadio frame for FromRadio.my_info and returns its my_node_num if present
 func ParseMyNodeInfo(fromRadioFrame []byte) (nodeNum uint32, ok bool) {
 	fields, err := pbwire.Parse(fromRadioFrame)
 	if err != nil {
@@ -54,8 +43,7 @@ func buildAdminData(adminMessageBody []byte) []byte {
 	return w.Bytes()
 }
 
-// BuildGetChannelRequest builds the Data payload for an AdminMessage asking
-// the locally-connected node for its current settings on the given channel
+// BuildGetChannelRequest builds the Data payload for an AdminMessage asking locally-connected node for its current settings on the given channel
 func BuildGetChannelRequest(channelIndex uint32) []byte {
 	admin := pbwire.NewWriter()
 	admin.VarintField(1, uint64(channelIndex)) // AdminMessage.get_channel_request
@@ -72,8 +60,7 @@ type AdminResponse struct {
 	SessionPasskey []byte // required to echo back on the following set_channel
 }
 
-// ParseAdminResponse parses a Data payload (already extracted from a
-// MeshPacket.decoded field with portnum == PortNumAdmin) as an AdminMessage
+// ParseAdminResponse parses a Data payload (already extracted from a MeshPacket.decoded field with portnum == PortNumAdmin) as an AdminMessage
 func ParseAdminResponse(dataPayload []byte) (AdminResponse, error) {
 	var resp AdminResponse
 
@@ -88,7 +75,7 @@ func ParseAdminResponse(dataPayload []byte) (AdminResponse, error) {
 
 	channelField, found := pbwire.First(fields, 2) // get_channel_response
 	if !found {
-		return resp, nil // not a channel response (could be some other admin reply) - not an error
+		return resp, nil // not a channel response (could be some other admin reply) --> not an error
 	}
 
 	channelFields, err := pbwire.Parse(channelField.Raw)
@@ -119,8 +106,7 @@ func ParseAdminResponse(dataPayload []byte) (AdminResponse, error) {
 	return resp, nil
 }
 
-// BuildSetChannelPSK builds the Data payload for an AdminMessage that sets a
-// channel's PSK to a QKD-derived key
+// BuildSetChannelPSK builds the Data payload for an AdminMessage that sets a channel's PSK to a QKD-derived key
 func BuildSetChannelPSK(channelIndex int32, psk []byte, channelName string, keepRole int32, sessionPasskey []byte) ([]byte, error) {
 	if len(psk) != 16 && len(psk) != 32 {
 		return nil, fmt.Errorf("meshadmin: psk must be 16 or 32 bytes (AES128/AES256), got %d", len(psk))

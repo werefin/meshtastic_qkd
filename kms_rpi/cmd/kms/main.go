@@ -6,8 +6,8 @@ import (
 	"embed"
 	"flag"
 	"fmt"
-	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"kms-go/internal/api"
@@ -16,6 +16,7 @@ import (
 	"kms-go/internal/cryptoutil"
 	"kms-go/internal/qkdbox"
 	"kms-go/internal/keystore"
+	kmslog "kms-go/internal/log"
 	"kms-go/internal/meshadmin"
 	"kms-go/internal/meshtastic"
 )
@@ -23,224 +24,189 @@ import (
 //go:embed web/dashboard
 var dashboardFS embed.FS
 
+var lg *kmslog.Logger
+
+// link is one SAE identity and the radio that carries it. Holding them
+// together keeps alice and bob provably symmetric
+type link struct {
+	name   string
+	mcfg   config.MeshtasticLinkConfig
+	client qkdbox.KeySource
+	bridge *meshtastic.Bridge
+	admin  *meshadmin.Session
+	close  func()
+}
+
 func main() {
 	configPath := flag.String("config", "config.json", "path to config JSON file")
 	flag.Parse()
 
+	lg = kmslog.New("KMS", fmt.Sprint(os.Getpid()))
+
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("config error: %v", err)
+		fatal(kmslog.TagCfg, "config error: %v", err)
 	}
 
 	audit, err := auditlog.New(cfg.AuditLogPath)
 	if err != nil {
-		log.Fatalf("audit log init error: %v", err)
+		fatal(kmslog.TagCfg, "audit log init error: %v", err)
 	}
 
 	store := keystore.New(cfg.KeysStatePath, 200)
 
-	aliceClient, bobClient, err := buildKeySources(cfg)
+	lg.Info(kmslog.TagPool, "key source %q", cfg.QKDSource)
+	aliceClient, bobClient, err := qkdbox.BuildSources(cfg)
 	if err != nil {
-		log.Fatalf("QKD key source init error: %v", err)
+		fatal(kmslog.TagPool, "key source init: %v", err)
 	}
 
-	aliceSerial, err := meshtastic.OpenSerial(cfg.Alice.Meshtastic.Device)
-	if err != nil {
-		log.Fatalf("opening Alice's Meshtastic serial port %s: %v", cfg.Alice.Meshtastic.Device, err)
-	}
-	defer aliceSerial.Close()
+	app := &application{cfg: cfg, store: store, audit: audit}
 
-	bobSerial, err := meshtastic.OpenSerial(cfg.Bob.Meshtastic.Device)
-	if err != nil {
-		log.Fatalf("opening Bob's Meshtastic serial port %s: %v", cfg.Bob.Meshtastic.Device, err)
-	}
-	defer bobSerial.Close()
-
-	aliceBridge := meshtastic.NewBridge(aliceSerial, meshtastic.Config{
-		ToAddr:  cfg.Alice.Meshtastic.ToAddr,
-		Channel: cfg.Alice.Meshtastic.Channel,
-	})
-	bobBridge := meshtastic.NewBridge(bobSerial, meshtastic.Config{
-		ToAddr:  cfg.Bob.Meshtastic.ToAddr,
-		Channel: cfg.Bob.Meshtastic.Channel,
-	})
-
-	// Without the handshake the firmware streams nothing back: the KMS would
-	// transmit fine but never receive a packet
-	for _, link := range []struct {
-		name   string
-		bridge *meshtastic.Bridge
-	}{{"alice", aliceBridge}, {"bob", bobBridge}} {
-		if err := link.bridge.StartClientSession(uint32(time.Now().UnixNano())); err != nil {
-			log.Fatalf("Meshtastic handshake with %s's node failed: %v", link.name, err)
+	for i, sae := range []config.SAEConfig{cfg.Alice, cfg.Bob} {
+		client := aliceClient
+		if i == 1 {
+			client = bobClient
 		}
-	}
-
-	aliceAdmin := meshadmin.NewSession(aliceBridge)
-	bobAdmin := meshadmin.NewSession(bobBridge)
-
-	app := &application{
-		cfg:         cfg,
-		store:       store,
-		audit:       audit,
-		aliceClient: aliceClient,
-		bobClient:   bobClient,
-		aliceBridge: aliceBridge,
-		bobBridge:   bobBridge,
-		aliceAdmin:  aliceAdmin,
-		bobAdmin:    bobAdmin,
+		l, err := openLink(sae, client)
+		if err != nil {
+			fatal(kmslog.TagCfg, "%v", err)
+		}
+		defer l.close()
+		app.links = append(app.links, l)
 	}
 
 	apiServer := api.New(store, audit, app, app)
 	app.apiServer = apiServer
 
-	go func() {
-		err := aliceBridge.ReceiveLoop(
-			func(portNum uint64, payload []byte) {
-				if aliceAdmin.HandlePacket(portNum, payload) {
-					return // consumed as an admin-port response
-				}
-				app.handleIncoming("alice", portNum, payload)
-			},
-			aliceAdmin.HandleOtherFrame,
-		)
-		log.Printf("Alice's mesh receive loop ended: %v", err)
-	}()
-	go func() {
-		err := bobBridge.ReceiveLoop(
-			func(portNum uint64, payload []byte) {
-				if bobAdmin.HandlePacket(portNum, payload) {
-					return
-				}
-				app.handleIncoming("bob", portNum, payload)
-			},
-			bobAdmin.HandleOtherFrame,
-		)
-		log.Printf("Bob's mesh receive loop ended: %v", err)
-	}()
-
+	for _, l := range app.links {
+		go app.receive(l)
+	}
 	go app.rotationLoop()
 
-	log.Printf("KMS starting: listen=%s alice_device=%s bob_device=%s",
-		cfg.ListenAddr, cfg.Alice.Meshtastic.Device, cfg.Bob.Meshtastic.Device)
+	lg.Info(kmslog.TagCfg, "listening on %s, links %s and %s",
+		cfg.ListenAddr, app.links[0].name, app.links[1].name)
 	if err := http.ListenAndServe(cfg.ListenAddr, apiServer.Handler(dashboardFS)); err != nil {
-		log.Fatalf("HTTP server error: %v", err)
+		fatal(kmslog.TagErr, "HTTP server error: %v", err)
 	}
 }
 
-func buildKeySources(cfg config.Config) (alice, bob qkdbox.KeySource, err error) {
-	switch cfg.QKDSource {
-	case "csv":
-		// Single shared CSV: Alice consumes rows sequentially via GetNewKey,
-		// Bob looks the same key up by ID via GetKeyByID - both against the
-		src, err := qkdbox.LoadCSVKeySource(qkdbox.CSVConfig{
-			Path:           cfg.CSV.Path,
-			Encoding:       cfg.CSV.Encoding,
-			StatePath:      cfg.CSV.StatePath,
-			ValuePrefix:    cfg.CSV.ValuePrefix,
-			PoolKeyPath:    cfg.CSV.PoolKeyPath,
-			AllowAnyLength: cfg.CSV.AllowAnyLength,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		log.Printf("QKD source: CSV file %s (encoding=%s, %d keys remaining)",
-			cfg.CSV.Path, orDefault(cfg.CSV.Encoding, "base64"), src.RemainingKeys())
-		return src, src, nil
-
-	default: // "etsi014"
-		aliceClient, err := newQKDClient(cfg.Alice)
-		if err != nil {
-			return nil, nil, fmt.Errorf("Alice ETSI 014 client init error: %w", err)
-		}
-		bobClient, err := newQKDClient(cfg.Bob)
-		if err != nil {
-			return nil, nil, fmt.Errorf("Bob ETSI 014 client init error: %w", err)
-		}
-		return aliceClient, bobClient, nil
-	}
+func fatal(tag, format string, args ...any) {
+	lg.Error(tag, format, args...)
+	os.Exit(1)
 }
 
-func orDefault(s, def string) string {
-	if s == "" {
-		return def
+// openLink opens one radio, performs the client handshake and wires its admin
+// session. Without the handshake the firmware never streams packets back
+func openLink(sae config.SAEConfig, client qkdbox.KeySource) (*link, error) {
+	serial, err := meshtastic.OpenSerial(sae.Meshtastic.Device)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s's serial port %s: %w", sae.Name, sae.Meshtastic.Device, err)
 	}
-	return s
-}
 
-func newQKDClient(sae config.SAEConfig) (*qkdbox.Client, error) {
-	return qkdbox.NewClient(qkdbox.ClientConfig{
-		BaseURL:     sae.BaseURL,
-		ClientCert:  sae.ClientCert,
-		ClientKey:   sae.ClientKey,
-		CACert:      sae.CACert,
-		LocalSAEID:  sae.LocalSAEID,
-		RemoteSAEID: sae.RemoteSAEID,
-		SkipVerify:  sae.SkipVerify,
-		Timeout:     10 * time.Second,
+	bridge := meshtastic.NewBridge(serial, meshtastic.Config{
+		ToAddr:  sae.Meshtastic.ToAddr,
+		Channel: sae.Meshtastic.Channel,
 	})
+	if err := bridge.StartClientSession(uint32(time.Now().UnixNano())); err != nil {
+		serial.Close()
+		return nil, fmt.Errorf("handshake with %s's node failed: %w", sae.Name, err)
+	}
+	lg.Info(kmslog.TagCfg, "%s ready on %s", sae.Name, sae.Meshtastic.Device)
+
+	return &link{
+		name:   sae.Name,
+		mcfg:   sae.Meshtastic,
+		client: client,
+		bridge: bridge,
+		admin:  meshadmin.NewSession(bridge),
+		close:  func() { serial.Close() },
+	}, nil
 }
 
 type application struct {
-	cfg         config.Config
-	store       *keystore.Store
-	audit       *auditlog.Logger
-	aliceClient qkdbox.KeySource
-	bobClient   qkdbox.KeySource
-	aliceBridge *meshtastic.Bridge
-	bobBridge   *meshtastic.Bridge
-	aliceAdmin  *meshadmin.Session
-	bobAdmin    *meshadmin.Session
-	apiServer   *api.Server
+	cfg       config.Config
+	store     *keystore.Store
+	audit     *auditlog.Logger
+	links     []*link
+	apiServer *api.Server
+}
+
+// linkByName maps the dashboard's link string onto a radio
+func (a *application) linkByName(name string) (*link, error) {
+	for _, l := range a.links {
+		if l.name == name {
+			return l, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown link %q", name)
+}
+
+func (a *application) receive(l *link) {
+	err := l.bridge.ReceiveLoop(
+		func(portNum uint64, payload []byte) {
+			if l.admin.HandlePacket(portNum, payload) {
+				return // consumed as an admin-port response
+			}
+			a.handleIncoming(l.name, portNum, payload)
+		},
+		l.admin.HandleOtherFrame,
+	)
+	lg.Warn(kmslog.TagErr, "%s mesh receive loop ended: %v", l.name, err)
 }
 
 func (a *application) RotateNow() error {
-	key, err := a.aliceClient.GetNewKey(1)
+	alice, bob := a.links[0], a.links[1]
+
+	key, err := alice.client.GetNewKey(1)
 	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("enc_keys (alice) failed: %v", err))
+		a.auditErr("enc_keys (%s) failed: %v", alice.name, err)
 		return err
 	}
 
-	confirmed, err := a.bobClient.GetKeyByID(key.KeyID)
+	confirmed, err := bob.client.GetKeyByID(key.KeyID)
 	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("dec_keys (bob) for key_ID %s failed: %v", key.KeyID, err))
+		a.auditErr("dec_keys (%s) for key_ID %s failed: %v", bob.name, key.KeyID, err)
 		return err
 	}
 
 	keyBytes, err := confirmed.Bytes()
 	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("decoding key material failed: %v", err))
+		a.auditErr("decoding key material failed: %v", err)
 		return err
 	}
 
 	a.store.SetActive(key.KeyID, keyBytes)
-	_ = a.audit.Log("key_rotation", fmt.Sprintf("new active key_id=%s (confirmed on both alice+bob)", key.KeyID))
+	_ = a.audit.Log("key_rotation", fmt.Sprintf("new active key_id=%s (confirmed on both sides)", key.KeyID))
+	lg.Info(kmslog.TagRotate, "active key_ID %s, confirmed on both sides", key.KeyID)
 
-	// Experimental: also push the key as the Meshtastic channel's PSK on
-	// whichever side(s) have push_psk_to_channel enabled in config
-	if a.cfg.Alice.Meshtastic.PushPSKToChannel {
-		a.pushChannelPSK("alice", a.aliceAdmin, a.cfg.Alice.Meshtastic, keyBytes)
+	// Experimental: also push the key as the channel PSK where configured
+	for _, l := range a.links {
+		if l.mcfg.PushPSKToChannel {
+			a.pushChannelPSK(l, keyBytes)
+		}
 	}
-	if a.cfg.Bob.Meshtastic.PushPSKToChannel {
-		a.pushChannelPSK("bob", a.bobAdmin, a.cfg.Bob.Meshtastic, keyBytes)
-	}
-
 	return nil
 }
 
-func (a *application) pushChannelPSK(link string, session *meshadmin.Session, mcfg config.MeshtasticLinkConfig, keyBytes []byte) {
-	err := session.PushChannelPSK(mcfg.PSKChannelIndex, keyBytes, mcfg.PSKChannelName, 10*time.Second)
-	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("pushing channel PSK via %s failed: %v", link, err))
+func (a *application) pushChannelPSK(l *link, keyBytes []byte) {
+	if err := l.admin.PushChannelPSK(l.mcfg.PSKChannelIndex, keyBytes, l.mcfg.PSKChannelName, 10*time.Second); err != nil {
+		a.auditErr("pushing channel PSK via %s failed: %v", l.name, err)
 		return
 	}
-	_ = a.audit.Log("channel_psk_pushed", fmt.Sprintf("via=%s channel=%d", link, mcfg.PSKChannelIndex))
+	_ = a.audit.Log("channel_psk_pushed", fmt.Sprintf("via=%s channel=%d", l.name, l.mcfg.PSKChannelIndex))
+	lg.Info(kmslog.TagPSK, "pushed channel %d PSK via %s", l.mcfg.PSKChannelIndex, l.name)
 }
 
-func (a *application) SendTestMessage(link string, text string) error {
+func (a *application) SendTestMessage(name string, text string) error {
 	active, err := a.store.Active()
 	if err != nil {
 		return fmt.Errorf("no active key yet - wait for the first rotation: %w", err)
+	}
+
+	l, err := a.linkByName(name)
+	if err != nil {
+		return err
 	}
 
 	blob, err := cryptoutil.Encrypt(active.Key, []byte(text), []byte(active.KeyID))
@@ -248,54 +214,54 @@ func (a *application) SendTestMessage(link string, text string) error {
 		return fmt.Errorf("encrypting message: %w", err)
 	}
 
-	var bridge *meshtastic.Bridge
-	switch link {
-	case "alice":
-		bridge = a.aliceBridge
-	case "bob":
-		bridge = a.bobBridge
-	default:
-		return fmt.Errorf("unknown link %q, must be \"alice\" or \"bob\"", link)
-	}
-
-	if err := bridge.Send(meshtastic.PortNumCiphertext, blob); err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("sending ciphertext via %s failed: %v", link, err))
+	if err := l.bridge.Send(meshtastic.PortNumCiphertext, blob); err != nil {
+		a.auditErr("sending ciphertext via %s failed: %v", l.name, err)
 		return err
 	}
 
-	_ = a.audit.Log("message_sent", fmt.Sprintf("via=%s key_id=%s len=%d", link, active.KeyID, len(text)))
+	_ = a.audit.Log("message_sent", fmt.Sprintf("via=%s key_id=%s len=%d", l.name, active.KeyID, len(text)))
+	lg.Info(kmslog.TagSend, "sent %d bytes via %s under key_ID %s", len(blob), l.name, active.KeyID)
 	return nil
 }
 
-func (a *application) handleIncoming(link string, portNum uint64, payload []byte) {
+func (a *application) handleIncoming(name string, portNum uint64, payload []byte) {
 	if portNum != meshtastic.PortNumCiphertext {
 		return
 	}
 
 	active, err := a.store.Active()
 	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("received ciphertext via %s but no active key yet", link))
+		a.auditErr("received ciphertext via %s but no active key yet", name)
 		return
 	}
 	plaintext, err := cryptoutil.Decrypt(active.Key, payload, []byte(active.KeyID))
 	if err != nil {
-		_ = a.audit.Log("error", fmt.Sprintf("decrypt failed via %s under key_id=%s: %v", link, active.KeyID, err))
+		a.auditErr("decrypt failed via %s under key_id=%s: %v", name, active.KeyID, err)
 		return
 	}
-	_ = a.audit.Log("message_received", fmt.Sprintf("via=%s key_id=%s text=%q", link, active.KeyID, string(plaintext)))
-	a.apiServer.NoteReceived(fmt.Sprintf("[%s] %s", link, plaintext))
+
+	_ = a.audit.Log("message_received", fmt.Sprintf("via=%s key_id=%s text=%q", name, active.KeyID, string(plaintext)))
+	lg.Info(kmslog.TagRecv, "decrypted %d bytes via %s under key_ID %s", len(plaintext), name, active.KeyID)
+	a.apiServer.NoteReceived(fmt.Sprintf("[%s] %s", name, plaintext))
+}
+
+// auditErr records a failure in both the audit log and the process log
+func (a *application) auditErr(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	_ = a.audit.Log("error", msg)
+	lg.Error(kmslog.TagErr, "%s", msg)
 }
 
 func (a *application) rotationLoop() {
 	if err := a.RotateNow(); err != nil {
-		log.Printf("initial key rotation failed: %v", err)
+		lg.Error(kmslog.TagRotate, "initial key rotation failed: %v", err)
 	}
 
 	ticker := time.NewTicker(a.cfg.RotationInterval())
 	defer ticker.Stop()
 	for range ticker.C {
 		if err := a.RotateNow(); err != nil {
-			log.Printf("scheduled key rotation failed: %v", err)
+			lg.Error(kmslog.TagRotate, "scheduled key rotation failed: %v", err)
 		}
 	}
 }

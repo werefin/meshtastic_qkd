@@ -1,5 +1,4 @@
-// Package config loads the KMS configuration: two SAE identities, two QKD
-// endpoints and two Meshtastic serial links in one process
+// Package config loads the KMS configuration: two SAE identities, two QKD endpoints and two Meshtastic serial links in one process
 package config
 
 import (
@@ -9,15 +8,13 @@ import (
 	"time"
 )
 
-// MeshtasticLinkConfig configures one Wio Tracker's serial connection and
-// optional QKD-to-channel-PSK push behavior
+// MeshtasticLinkConfig configures one Wio Tracker's serial connection and optional QKD-to-channel-PSK push behavior
 type MeshtasticLinkConfig struct {
 	Device  string `json:"device"`
 	ToAddr  uint32 `json:"to_addr"`
 	Channel uint64 `json:"channel"`
 
-	// Experimental: also push each new QKD key directly into this Meshtastic
-	// channel's PSK via the AdminMessage handshake, instead of only relying
+	// Experimental: also push each new QKD key directly into this Meshtastic channel's PSK via the AdminMessage handshake, instead of only relying
 	PushPSKToChannel bool   `json:"push_psk_to_channel"`
 	PSKChannelIndex  uint32 `json:"psk_channel_index"` // usually 0 (primary channel)
 	PSKChannelName   string `json:"psk_channel_name"`  // optional, cosmetic
@@ -40,19 +37,17 @@ type Config struct {
 	Alice SAEConfig `json:"alice"`
 	Bob   SAEConfig `json:"bob"`
 
-	// QKDSource selects where keys come from: "etsi014" (default, polls live
-	// QKD box endpoints per Alice/Bob config above) or "csv" (reads a
+	// QKDSource selects where keys come from: "etsi014" (default, polls live QKD box endpoints per Alice/Bob config above) or "csv"
 	QKDSource string `json:"qkd_source"`
 
-	// Only used when QKDSource == "csv". A single shared file: Alice
-	// consumes rows sequentially, Bob looks keys up by ID in the same file
+	// Only used when QKDSource == "csv", single shared file: Alice consumes rows sequentially, Bob looks keys up by ID in the same file
 	CSV struct {
 		Path           string `json:"path"`
 		Encoding       string `json:"encoding"`         // "base64" (default) or "hex"
 		StatePath      string `json:"state_path"`       // persists "next unused row" index across restarts
 		ValuePrefix    string `json:"value_prefix"`     // e.g. "enc:" if every value is tagged that way
-		PoolKeyPath    string `json:"pool_key_path"`    // skQCI-style .pool_key file - enables real unwrap
-		AllowAnyLength bool   `json:"allow_any_length"` // testing only - see qkdbox.CSVConfig docs
+		PoolKeyPath    string `json:"pool_key_path"`    // the key source-style .pool_key file --> enables real unwrap
+		AllowAnyLength bool   `json:"allow_any_length"` // testing only --> see qkdbox.CSVConfig docs
 	} `json:"csv"`
 
 	RotationIntervalSeconds int `json:"rotation_interval_seconds"`

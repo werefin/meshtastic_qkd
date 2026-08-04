@@ -6,11 +6,8 @@ services:
     ports:
       - "8080:8080"
     devices:
-      # Alice's Wio Tracker and Bob's Wio Tracker - both plugged into this
-      # one Pi 4 (which has 4 native USB-A ports, no hub needed). Check
-      # actual paths with: ls /dev/ttyACM* after plugging both in (order
-      # isn't guaranteed across reboots - consider udev rules pinning by
-      # serial number for a stable demo).
+      # Alice's Wio Tracker and Bob's Wio Tracker, both plugged into Raspberry Pi
+      # Check actual paths with: ls /dev/ttyACM* after plugging both in, consider udev rules pinning by serial number for a stable demo
       - "/dev/ttyACM0:/dev/ttyACM0"
       - "/dev/ttyACM1:/dev/ttyACM1"
     volumes:

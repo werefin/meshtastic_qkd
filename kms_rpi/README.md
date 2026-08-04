@@ -1,160 +1,78 @@
-# QKD-Secured Meshtastic KMS (Go), Single Pi, Dual Link
+## QKD-secured Meshtastic KMS
 
-**One** Raspberry Pi 4 holds both SAE identities (Alice and Bob), talks to
-both QKD box endpoints over **ETSI GS QKD 014**, and drives **two**
-Wio Tracker L1 Pro nodes over USB serial (one per side of the link) using
-two of the Pi 4's four native USB-A ports, no hub needed.
+One Raspberry Pi holds both SAE identities, talks to both QKD box endpoints over ETSI GS QKD 014, and drives two Wio Tracker L1 Pro nodes over USB serial.
 
-Because a single process already knows both sides' keys the moment it
-fetches one, `enc_keys` on Alice's SAE, then `dec_keys` on Bob's SAE to
-confirm it's the identical key, there's no need to announce key_IDs over
-the mesh itself.
+One process knows both sides' keys the moment it fetches one, `enc_keys` on Alice then `dec_keys` on Bob to confirm they match, so key_IDs never travel over the mesh.
 
-## Why Go, and why zero external dependencies
-
-Everything here is standard library only. A Pi with no package proxy
-access should still `go build` this from source with nothing but the Go
-toolchain from `apt`.
-
-## Project layout
+Adds a dashboard, an audit log and live ETSI 014 on top of what `../meshtastic_qkd` does. Standard library only.
 
 ```
-cmd/kms/             main.go, wires everything together, embeds the dashboard
-cmd/smoketest/        standalone test of the crypto + Meshtastic encode/decode
-                       pipeline; run with `go run ./cmd/smoketest`
-internal/config/      JSON config loading (alice + bob SAE configs)
-internal/cryptoutil/  AES-256-GCM encrypt/decrypt
-internal/qkdbox/         ETSI GS QKD 014 REST client (mutual TLS)
-internal/keystore/    active key + rotation history
-internal/auditlog/    append-only JSON-lines audit log
-internal/pbwire/      minimal hand-rolled protobuf wire-format encode/decode
-internal/meshtastic/  Meshtastic serial Stream API: framing, MeshPacket/Data
-                       encode+decode, raw termios serial port setup
-internal/api/         HTTP status/rotate/send/log endpoints + dashboard
+cmd/kms/        wires everything together, embeds the dashboard
+cmd/qkdpsk/     fetch one key and print it as a channel PSK
+cmd/smoketest/  crypto and protobuf checks with no hardware
+internal/qkdbox/   ETSI 014 REST client and the CSV pool source
+internal/api/   HTTP endpoints and dashboard
+internal/       config, cryptoutil, keystore, auditlog, log, pbwire,
+                meshtastic, meshadmin
 ```
 
-## What's genuinely verified vs. what needs your confirmation
+### Running
 
-**Verified against the real Meshtastic protobuf source** (cloned from
-`github.com/meshtastic/protobufs` while building this, not from memory):
-- `Data` message field numbers (portnum=1, payload=2)
-- `MeshPacket` field numbers (to=2, channel=3, decoded=4)
-- `ToRadio`/`FromRadio` field numbers (ToRadio.packet=1, FromRadio.packet=2)
-- The `0x94 0xC3 <len_msb> <len_lsb>` serial stream framing, taken from
-  `meshtastic/firmware`'s `StreamAPI.cpp`
-- All exercised end-to-end in `cmd/smoketest`: AES-GCM roundtrip + tamper
-  detection, frame encoding, and a full encode->decode roundtrip through
-  `Bridge.Send`/`Bridge.ReceiveLoop`.
+1. Copy `config.example.json` to `config.json` and fill in the QKD box base URLs, cert paths, SAE IDs and each radio's serial device
+2. Put the mTLS certs and CA under `certs/`
+3. `go build -o kms ./cmd/kms && ./kms -config config.json`
+4. Open `http://<pi-ip>:8080`
 
-**Assumptions you need to confirm against your actual deployment:**
-1. **Both QKD box endpoints are network-reachable from this one Pi**,
-   and auth is mutual TLS on both.
-2. **PortNum 256 for ciphertext.** Reserved 256-511 "private application"
-   range, change it in `internal/meshtastic/bridge.go` if needed.
-3. **Serial device paths** (`/dev/ttyACM0` for Alice's Wio Tracker,
-   `/dev/ttyACM1` for Bob's), confirm with `ls /dev/ttyACM*` after
-   plugging both in.
+Cross-compile with `GOOS=linux GOARCH=arm64 go build -o kms ./cmd/kms`, or use `docker compose up -d`. Deployment is in [../pi_guide.md](../pi_guide.md).
 
-## Experimental: pushing the QKD key into the Meshtastic channel itself
+On startup it rotates once, then every `rotation_interval_seconds`. The dashboard sends test messages and triggers rotation by hand.
 
-By default, the KMS does its own AES-256-GCM encryption over a private
-port number (256), the Meshtastic channel's own PSK is untouched.
+### Key source
 
-Set `"push_psk_to_channel": true` under either side's `meshtastic` config
-to ALSO push each new QKD key directly into that Wio Tracker's channel
-PSK, via Meshtastic's AdminMessage protobuf (`internal/meshadmin`). Since
-ETSI 014 keys are 32 bytes, this always configures **AES256** channel
-encryption, no conversion needed, the key drops straight into
-`ChannelSettings.psk`.
+`"qkd_source"` selects where keys come from:
 
-This is more ambitious than the default path: it reconfigures the mesh's
-own crypto, not just an application-layer wrapper, the "research
-contribution" the original project brief pointed at. The handshake
-(`want_config_id` -> `get_channel_request` -> fresh `session_passkey` ->
-`set_channel`) is verified against the real Meshtastic protobufs and
-exercised in `cmd/smoketest`, but **has not been tested against real Wio
-Tracker hardware**, field numbers are correct, but firmware behavior on
-rapid repeated channel reconfiguration (every `rotation_interval_seconds`)
-is untested. Recommend a long rotation interval (30+ min) the first time
-you try this on real hardware.
+- `"etsi014"`: (default) polls the live endpoints under `alice` and `bob`, see `config.example.json`
 
-## Building
+`"csv"`: reads a static pool instead, for demos or exported key batches, see `config.example.pool.json`:
 
-```bash
-go build -o kms ./cmd/kms                           # local architecture
-GOOS=linux GOARCH=arm64 go build -o kms ./cmd/kms   # cross-compile for the Pi
+```json
+"csv": {
+  "path": "keys/qkd_keys.csv",
+  "encoding": "base64",
+  "value_prefix": "enc:",
+  "pool_key_path": "keys/.pool_key",
+  "state_path": "keys/csv_cursor.json"
+}
 ```
 
-## Key source: live ETSI 014 or a static CSV file
+The file needs a header plus `key_ID` and `key_b64` columns; keys must decode to 16 or 32 bytes. `value_prefix` is stripped before decoding.
 
-Set `"qkd_source"` at the top level of `config.json`:
+With `pool_key_path` set each value is unwrapped: base64 decode to `nonce(12) || AES-256-GCM ciphertext+tag`, decrypt under the pool key, then base64 decode the result. Both AAD forms are accepted, bound to the row `key_ID` and unbound.
 
-- `"etsi014"` (default), polls the live QKD box endpoints in `alice`/`bob`
-  as described above.
-- `"csv"`, reads pre-generated keys from a single shared CSV file instead
-  (useful for demos/testing without live QKD boxes, or if you're handed a
-  batch of keys as a file export). Configure under `"csv"`:
-  ```json
-  "csv": {
-    "path": "keys.example.csv",
-    "encoding": "base64",
-    "state_path": "keys/csv_cursor.json"
-  }
-  ```
- , CSV format: header row + `key_id,key` columns (column order and a few
-    alternate names like `id`/`key_hex`/`key_b64` are also accepted, see
-    `internal/qkdbox/csvsource.go`). `encoding` is `"base64"` (default) or
-    `"hex"`; keys must decode to exactly 16 or 32 bytes.
- , **If your export tags every value with a prefix** (e.g. real-world
-    exports seen so far use `enc:` before the base64), set `"value_prefix"`
-    and it's stripped before decoding.
- , **skQCI-style wrapped keys**: if your CSV was produced by skQCI's
-    `app.py` (columns `key_ID,key_b64`, values prefixed `enc:`), set
-    `"pool_key_path"` to the path of skQCI's `keys/.pool_key` file. This
-    enables the real unwrap: each value is base64-decoded to
-    `nonce(12) || AES-256-GCM ciphertext+tag`, decrypted with the pool
-    key (AAD-bound to the row's `key_ID`, matching `app.py`'s
-    `_wrap_key`/`_unwrap_key`), yielding the original key's base64 text,
-    which is base64-decoded once more to get the raw 32-byte key.
-    Verified end-to-end in `cmd/smoketest` against a synthetic
-    reference implementation of the exact same scheme, and separately
-    confirmed against a real skQCI export (30,982 keys, all unwrapped
-    correctly) during development.
- , **If the decoded bytes still aren't a usable 16/32-byte key** and you
-    haven't set up `pool_key_path` yet, set `"allow_any_length": true` to
-    load and test the CSV *parsing* (columns, prefix, ID lookups) without
-    that check blocking you, the loaded bytes won't be a real AES key
-    until unwrapping is configured; `cryptoutil.Encrypt` correctly errors
-    out on anything other than a real 32-byte key.
- , With one shared file: "Alice" consumes rows sequentially (advancing
-    and persisting a cursor at `state_path` so restarts don't reuse old
-    keys), "Bob" looks the same key up by `key_id` in the same file -
-    mirroring how `enc_keys`/`dec_keys` behave in real ETSI 014.
- , A ready-to-use example with 10 random 256-bit keys is at
-    `keys.example.csv`; `config.example.csv.json` shows the full config.
-    `keys.example.realformat.csv` + `config.example.csv-realformat.json`
-    show the `enc:`-prefixed/wrapped-blob shape for testing the parser.
-    `config.example.skqci.json` shows the full real skQCI setup
-    (`pool_key_path` + real unwrap) once you have your own `.pool_key`
-    and `qkd_keys.csv` in place.
- , Once the file is exhausted, rotation errors out (logged, not fatal) -
-    add more rows or delete the state file to start over from the top.
+Alice consumes rows in order and persists a cursor to `state_path` so restarts never reuse a key; Bob looks the same `key_ID` up in the same file. When the pool is exhausted, rotation errors out and is logged rather than fatal.
 
-## Running
+`allow_any_length: true` skips the length check, for testing CSV parsing before unwrapping is configured. The loaded bytes are not usable keys.
 
-1. Copy `config.example.json` to `config.json`, fill in both QKD box
-   base URLs, cert paths, SAE IDs, and each Wio Tracker's serial device.
-2. Place your mTLS client certs/keys and the KMS's CA cert under `certs/`.
-3. `./kms -config config.json`
-4. Open `http://<pi-ip>:8080` for the dashboard.
+### Verified against the real protobuf definitions
 
-Or via Docker: `docker compose up -d`.
+Field numbers were taken from `meshtastic/protobufs`, not guessed: `Data` portnum 1 and payload 2, `MeshPacket` to 2, channel 3, decoded 4, id 6,
+hop_limit 9, `ToRadio` packet 1 and want_config_id 3, `FromRadio` packet 2. Serial framing `0x94 0xC3 <len msb> <len lsb>` comes from the firmware's
+`StreamAPI.cpp`. `cmd/smoketest` exercises all of it plus AES-GCM roundtrip and tamper detection.
 
-## Demo flow
+Three behaviours were found on real hardware and matter if you write your own client: `want_config_id` must be sent on connect or the firmware never streams
+packets back; sending node's serial stream must be drained or it stalls; `MeshPacket.id` and `hop_limit` must be set on every packet.
 
-1. Start the KMS, it does an immediate key rotation on startup (fetches
-   via Alice, confirms via Bob), then every `rotation_interval_seconds`.
-2. Use the dashboard's "Send test message" box, picking which Wio Tracker
-   (Alice's or Bob's) sends it.
-3. Trigger "Rotate key now" (or wait for the timer) and confirm messages
-   keep flowing under the new key.
+### Confirm before deploying
+
+- Both QKD box endpoints are reachable from this Pi and both use mutual TLS
+- PortNum 256 for ciphertext, in the reserved private range. Change it in `internal/meshtastic/bridge.go` if it clashes
+- Serial device paths. Prefer `/dev/serial/by-id/...`, since `/dev/ttyACMn` is assigned in plug order and moves when a node is power cycled
+
+### Pushing QKD key into the channel PSK
+
+By default the KMS does its own AES-256-GCM over port 256 and leaves the Meshtastic channel key alone.
+
+Set `"push_psk_to_channel": true` under either side's `meshtastic` config to also push each new key into that radio's channel PSK through the AdminMessage
+handshake in `internal/meshadmin`. ETSI 014 keys are 32 bytes, so this always elects AES256.
+
+This reconfigures the mesh's own crypto rather than layering over it. The handshake is verified against the protobufs and in `cmd/smoketest`. Use a long rotation interval the first time. `../meshtastic_qkd/rotate.sh` does the same job through the Meshtastic CLI and has been proven on hardware.
