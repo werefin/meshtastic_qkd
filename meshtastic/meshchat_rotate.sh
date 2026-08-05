@@ -1,16 +1,7 @@
 #!/usr/bin/env bash
-# Rotate the QKD key meshchat uses on an interval, app layer only, no
-# channel write and no radio reboot, so it never drops a Bluetooth session.
-# Use this for frequent, unattended rotation; keep rotate.sh for the slow,
-# occasional channel-level refresh.
-#
+# Rotate the QKD key meshchat uses on an interval, app layer only, no channel write and no radio reboot, so it never drops a Bluetooth session
 # ./meshchat_rotate.sh          every 5 minutes
 # ./meshchat_rotate.sh 60       every 60 seconds
-#
-# A failed cycle backs off exponentially, doubling up to a cap, instead of
-# hammering the radios, then returns to the normal interval on the next
-# success. A failure here never touches the channel PSK or device config,
-# it only means one round trip did not complete in time.
 
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -18,8 +9,7 @@ cd "$(dirname "$0")"
 INTERVAL="${1:-300}"
 MAX_BACKOFF=$((INTERVAL * 8))
 
-# Own cursor, separate from rotate.sh's state/pool_cursor.json, so the two
-# loops never race over the same cursor file if run at the same time
+# Own cursor, separate from rotate.sh's state/pool_cursor.json, so the two loops never race over the same cursor file if run at the same time
 STATE="state/meshchat_cursor.json"
 
 log() { printf '%s [%s] MSGLOOP[%d] [%s] %s\n' "$(date '+%Y/%m/%d %H:%M:%S.%6N')" "$1" "$$" "$2" "$3"; }
