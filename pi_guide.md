@@ -71,9 +71,9 @@ Bookworm ships Go 1.19, too old. The project itself is standard library only, so
 ### Deploy
 
 ```bash
-rsync -av --exclude state/ meshtastic/ pi@<ip>:/opt/qkd-mesh/
+rsync -av --exclude state/ meshtastic/ pi@<ip>:/opt/meshtastic_qkd/
 
-cd /opt/qkd-mesh && chmod 700 keys && chmod 600 keys/*
+cd /opt/meshtastic_qkd && chmod 700 keys && chmod 600 keys/*
 go test ./...
 ./provision.sh
 ```
@@ -81,6 +81,12 @@ go test ./...
 The pool travels with the copy. `state/` is excluded so the Pi keeps its own cursor. Fix any failure here before the next step, the service just runs this in a loop.
 
 Use the Pi USB ports, not a bus powered hub. Two radios plus transmit spikes at 27 dBm is what causes brownouts.
+
+### Two rotation speeds, on purpose
+
+`rotate.sh` rewrites the radios' **channel PSK**, the key that protects everything on the mesh including ordinary phone app messages. Writing a channel PSK reboots the radio, every time, that is Meshtastic firmware behaviour, not something in this project. A reboot drops any Bluetooth session in progress, so a short interval here means the phone app keeps disconnecting.
+
+There is a second, independent layer that never touches the device at all: `meshchat` picks a QKD key purely in software each time it runs and never writes anything to the radio, so it can rotate every single message with zero reboots and zero effect on Bluetooth. Use that for anything that needs frequent, unattended rotation. Reserve the channel PSK for a slow, occasional refresh of the mesh-wide key, once a day is the default here.
 
 ### Service
 
@@ -94,9 +100,9 @@ After=network-online.target
 Type=simple
 User=$USER
 SupplementaryGroups=dialout
-WorkingDirectory=/opt/qkd-mesh
+WorkingDirectory=/opt/meshtastic_qkd
 Environment=PATH=/usr/local/go/bin:/home/$USER/.local/bin:/usr/bin:/bin
-ExecStart=/opt/qkd-mesh/rotate.sh 1800
+ExecStart=/opt/meshtastic_qkd/rotate.sh 86400
 Restart=on-failure
 RestartSec=30
 
@@ -108,7 +114,48 @@ sudo systemctl daemon-reload && sudo systemctl enable --now qkd-rotate
 journalctl -u qkd-rotate -f
 ```
 
-1800 is the interval in seconds. A failed cycle logs ERR and leaves the radios on their previous key, so rotation failure degrades to no rotation, never to a broken link.
+86400 is the interval in seconds, once a day. `rotate.sh` refuses anything under 300s (EU_868 duty cycle) and warns on anything under 3600s, since that starts rebooting the radios, and dropping Bluetooth, more than once an hour. A failed cycle logs ERR and leaves the radios on their previous key, so rotation failure degrades to no rotation, never to a broken link.
+
+Already running with the old 30 minute interval? Update it in place:
+
+```bash
+sudo sed -i 's#rotate.sh 1800#rotate.sh 86400#' /etc/systemd/system/qkd-rotate.service
+sudo systemctl daemon-reload && sudo systemctl restart qkd-rotate
+```
+
+### Frequent rotation alongside it
+
+`meshchat_rotate.sh` rotates the app-layer key every few minutes, with no channel write and no reboot, so it runs fine at the same time as `qkd-rotate` above. Same pattern, a second service.
+
+Deployed before this script existed? Sync it over first, or the service fails the same way `qkd-rotate` did the first time, `ExecStart` pointing at a file that is not there yet:
+
+```bash
+ls /opt/meshtastic_qkd/meshchat_rotate.sh || echo "MISSING, rsync from the laptop first"
+```
+
+```bash
+sudo tee /etc/systemd/system/qkd-msgloop.service >/dev/null <<EOF
+[Unit]
+Description=QKD app-layer message rotation
+After=network-online.target
+
+[Service]
+Type=simple
+User=$USER
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/meshtastic_qkd
+Environment=PATH=/usr/local/go/bin:/home/$USER/.local/bin:/usr/bin:/bin
+ExecStart=/opt/meshtastic_qkd/meshchat_rotate.sh 300
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload && sudo systemctl enable --now qkd-msgloop
+journalctl -u qkd-msgloop -f
+```
 
 ### Logs
 

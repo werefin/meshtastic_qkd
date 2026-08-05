@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Rekey both radios with a fresh QKD key on an interval
-# ./rotate.sh        every 30 minutes
-# ./rotate.sh 3600   every hour
+# Rekey both radios' CHANNEL PSK with a fresh QKD key on an interval
+# ./rotate.sh          default, once a day
+# ./rotate.sh 3600     every hour
 # Below 300s it refuses, EU_868 enforces a 10 percent duty cycle
 
 set -uo pipefail
 cd "$(dirname "$0")"
 
-INTERVAL="${1:-1800}"
+INTERVAL="${1:-86400}"
 
 # Same line format as internal/log: timestamp [LEVEL] ROLE[id] [TAG] message
 log() { printf '%s [%s] ROTATOR[%d] [%s] %s\n' "$(date '+%Y/%m/%d %H:%M:%S.%6N')" "$1" "$$" "$2" "$3"; }
@@ -15,6 +15,9 @@ log() { printf '%s [%s] ROTATOR[%d] [%s] %s\n' "$(date '+%Y/%m/%d %H:%M:%S.%6N')
 if [ "$INTERVAL" -lt 300 ]; then
     log ERROR ERR "refusing to rotate faster than every 300s, EU_868 duty cycle" >&2
     exit 1
+fi
+if [ "$INTERVAL" -lt 3600 ]; then
+    log WARN ROT "interval under 1h reboots the radios, and drops BLE, that often"
 fi
 
 log INFO ROT "starting, interval ${INTERVAL}s"
@@ -35,6 +38,7 @@ while true; do
         printf '%s\n' "$out" | tail -6 >&2
     fi
 
-    log INFO ROT "sleeping ${INTERVAL}s until cycle $((cycle + 1))"
+    next=$(date -d "+${INTERVAL} seconds" '+%Y/%m/%d %H:%M:%S' 2>/dev/null || date -v+${INTERVAL}S '+%Y/%m/%d %H:%M:%S')
+    log INFO ROT "sleeping ${INTERVAL}s, cycle $((cycle + 1)) at ${next}"
     sleep "$INTERVAL"
 done

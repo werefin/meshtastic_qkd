@@ -85,11 +85,28 @@ Every packet on this channel is AES-256 encrypted under the QKD key, since that 
 
 To swap the key, bring both radios back to the host and run `./provision.sh` again. It takes about ten seconds.
 
-### Rotation needs both radios at one host
+### Rotation needs both radios at one host, and it reboots them
 
-`provision.sh` writes the new key to both radios over USB, so both must be plugged into the same machine at that moment. This is a base station operation, not something that happens while the radios are deployed. For scheduled rotation, keep both radios docked at a Pi and let `rotate.sh` re-key them, then take them out again. See [../pi_guide.md](../pi_guide.md).
+`provision.sh` writes the new key to both radios over USB, so both must be plugged into the same machine at that moment. This is a base station operation, not something that happens while the radios are deployed. Writing a channel PSK also **reboots the radio every time**, that is Meshtastic firmware behaviour, not this project, and a reboot drops any Bluetooth session in progress.
+
+For scheduled rotation, keep both radios docked at a Pi and let `rotate.sh` re-key them, then take them out again. Keep the interval long, once a day by default, since this layer's cost is a reboot per cycle. See [../pi_guide.md](../pi_guide.md).
+
+If you need QKD-protected traffic that rotates far more often than that, with zero reboots and zero effect on Bluetooth pairing, use `meshchat` directly instead of rewriting the channel. It picks a key purely in software on each run and never writes anything to the device, see "Seeing messages on the screen" above for the two layers this project has.
 
 Rotating two separated radios from two different hosts would need both sides to agree on which key comes next without talking to each other, for example by deriving the pool index from the clock. That is not implemented.
+
+### Frequent rotation with no reboot
+
+```bash
+./meshchat_rotate.sh          # every 5 minutes
+./meshchat_rotate.sh 60       # every 60 seconds, the floor
+```
+
+Runs `meshchat` in a loop: takes the next unused key, sends a message from one radio to the other, confirms it decrypted, sleeps, repeats. Every cycle is a real round trip, so a run of clean `[OK]` lines is proof the QKD key, the app-layer encryption and the LoRa link are all still working, not just that a timer fired. Never writes to the channel, never reboots the radios, safe to run continuously alongside `rotate.sh`.
+
+Uses its own cursor at `state/meshchat_cursor.json`, separate from `rotate.sh`'s `state/pool_cursor.json`, so the two loops can run at the same time without racing over which one advances the pool.
+
+A failed cycle backs off, doubling the wait up to 8x the interval, then resets to normal on the next success, so a transient RF miss does not turn into a tight retry loop hammering the radios.
 
 ### Demonstrating that key is what protects the link
 
