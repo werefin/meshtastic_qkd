@@ -4,7 +4,7 @@
 
 | where | how it is protected |
 |---|---|
-| QKD box to `qkdkms` | mutual TLS, ETSI 014, on the box's key port |
+| QKD box to `qkdkms` | mutual TLS 1.3 only, ETSI 014, on the box's key port; post-quantum hybrid key exchange (X25519MLKEM768) whenever the box supports it |
 | `qkdkms` memory | locked: no swap, no core dump, no ptrace from other processes; the application key stays here |
 | `qkdkms` to `qkdradio` | a private pipe between the two processes |
 | `qkdradio` to the radio | USB |
@@ -37,6 +37,8 @@ An application message is encrypted twice, under two independent QKD keys.
 | takes the radio | nothing after power-off | key only in RAM |
 | reaches the Pi through the key port | nothing | firewall: the key port talks to the box only |
 | compromises the service | the radio's USB port and the box's API | systemd sandbox: no capabilities, read-only system, network limited to the box |
+| records the key port cable to decrypt it later | nothing, when the box supports post-quantum TLS | the session prefers X25519MLKEM768; `kms.require_pq_tls` refuses anything else |
+| floods forged HELLOs to drain the box | at most one rotation a minute | HELLO-driven rotations are rate limited, failed proposals slow down further attempts |
 | stops the rotation | a radio link that goes quiet | after `max_key_age` both radios park on random keys |
 
 ### Limits
@@ -46,6 +48,8 @@ AES-256 keyed by QKD is quantum-resistant, not information-theoretically secure.
 Channel encryption in Meshtastic is AES-CTR, with no per-packet integrity; the application layer adds it for `send` and `listen`. Meshtastic direct messages use X25519, not the QKD key, so use channel messages. A paired phone receives the current channel key.
 
 The radio enforces nothing on its own: if the Pi dies, the radio keeps the last key until it reboots. Without `pairing_secret` the control channel key is derived from the SAE IDs and is not secret; it only carries the first key_ID.
+
+If the box offers only classical TLS, the keys reach the Pi under ECDHE alone; `qkdkms check` shows which key exchange the session used.
 
 Certificate checks use the Pi's clock, so keep it right; an RTC module helps offline. No QKD link means no radio link, by design.
 

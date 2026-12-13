@@ -284,8 +284,8 @@ func FetchServerChain(ctx context.Context, kmsURL, dir string) ([]*x509.Certific
 	}
 	var captured []*x509.Certificate
 	tc := &tls.Config{
-		InsecureSkipVerify: true, // trust is decided by the operator from the fingerprints, nothing is sent over this connection
-		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: true,             // trust is decided by the operator from the fingerprints, nothing is sent over this connection
+		MinVersion:         tls.VersionTLS13, // the same floor the service enforces: a box below it is not worth trusting
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			for _, r := range raw {
 				if c, err := x509.ParseCertificate(r); err == nil {

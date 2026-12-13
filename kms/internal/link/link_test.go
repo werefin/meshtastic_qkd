@@ -65,6 +65,22 @@ func (masterBox) DecKey(context.Context, string) (etsi014.Key, error) {
 func (slaveBox) EncKeys(context.Context, int) ([]etsi014.Key, error) {
 	panic("slave never calls enc_keys")
 }
+func (masterBox) DecKeys(context.Context, []string) ([]etsi014.Key, error) {
+	panic("master never calls dec_keys")
+}
+
+func (b slaveBox) DecKeys(ctx context.Context, ids []string) ([]etsi014.Key, error) {
+	var out []etsi014.Key
+	for _, id := range ids {
+		k, err := b.DecKey(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
 func (masterBox) Status(context.Context) (etsi014.Status, error) {
 	return etsi014.Status{StoredKeyCount: 100}, nil
 }
@@ -222,7 +238,7 @@ func startPair(t *testing.T, b *boxes, udp bool, interval time.Duration) *pair {
 	a := &air{}
 	p := &pair{b: b, air: a, mr: a.radio(0x1111), sr: a.radio(0x2222)}
 	ctrl := ControlKey("SAE_A", "SAE_B", nil)
-	base := Options{Interval: interval, MaxKeyAge: 0, Confirm: true, AppLayer: true, ControlKey: ctrl, Hop: 120 * time.Millisecond}
+	base := Options{Interval: interval, MaxKeyAge: 0, Confirm: true, AppLayer: true, ControlKey: ctrl, Hop: 120 * time.Millisecond, HelloGap: time.Millisecond}
 	mopt, sopt := base, base
 	mopt.Role, sopt.Role = "master", "slave"
 	mopt.StateDir, sopt.StateDir = t.TempDir(), t.TempDir()
@@ -519,5 +535,33 @@ func TestApplicationLayer(t *testing.T) {
 	}
 	if _, err := p.m.SendApp(context.Background(), strings.Repeat("x", MaxAppText+1)); err == nil {
 		t.Fatal("oversized message accepted")
+	}
+}
+
+// Forged HELLOs on the control channel cannot make the master burn through the box's keys: at most one rotation per HelloGap
+func TestHelloFloodIsRateLimited(t *testing.T) {
+	b := &boxes{store: map[string][]byte{}}
+	p := startPair(t, b, false, time.Hour)
+	waitFor(t, 10*time.Second, "first rotation", func() bool { return fires(p.sr) >= 1 && p.m.isInSync() })
+	p.m.opt.HelloGap = 1500 * time.Millisecond // set while the master idles for an hour, read only when a HELLO arrives
+	b.mu.Lock()
+	before := b.n
+	b.mu.Unlock()
+
+	attacker := p.air.radio(0x6666)
+	attacker.SetControl(context.Background(), ControlKey("SAE_A", "SAE_B", nil))
+	for i := 0; i < 25; i++ {
+		attacker.Send(context.Background(), agentproto.SlotControl, portCoord, (wireMsg{Type: msgHello}).encode())
+		time.Sleep(200 * time.Millisecond)
+	}
+	b.mu.Lock()
+	issued := b.n - before
+	b.mu.Unlock()
+	// 5s of flooding at one rotation per 1.5s is at most 4 rotations, 8 keys; unlimited it would be a rotation about every 0.8s
+	if issued > 8 {
+		t.Fatalf("25 forged HELLOs in 5s drew %d keys from the box", issued)
+	}
+	if issued == 0 {
+		t.Fatal("a HELLO out of step must still lead to a rotation")
 	}
 }

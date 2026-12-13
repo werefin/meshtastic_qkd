@@ -68,6 +68,7 @@ func runAgent(args []string) {
 	channel := fs.Int("channel", 0, "channel index that carries the QKD key")
 	name := fs.String("channel-name", "qkd", "name for a secondary QKD channel")
 	control := fs.Int("control", -1, "channel slot the two Pis coordinate on, -1 for none")
+	hops := fs.Uint("hops", 0, "hop limit of qkdkms broadcasts: 0 when the two radios are in direct range, 1-3 with relays between them")
 	controlName := fs.String("control-name", "qkdctl", "its name")
 	storage := fs.String("storage", agent.StorageRAM, "ram: key in RAM only, no flash write, no reboot; flash: also saved to flash")
 	scrub := fs.Bool("scrub", true, "ram only: make sure flash never holds a QKD key")
@@ -91,7 +92,7 @@ func runAgent(args []string) {
 	}
 
 	a := agent.New(agent.Config{
-		Device: *device, Channel: int32(*channel), ChannelName: *name, Control: int32(*control), ControlName: *controlName,
+		Device: *device, Channel: int32(*channel), ChannelName: *name, Control: int32(*control), ControlName: *controlName, Hops: uint32(*hops),
 		Storage: *storage, Scrub: *scrub,
 		StateDir: *stateDir, ParkOnExit: *park, Emit: emit, Log: log,
 	})
@@ -109,7 +110,10 @@ func runAgent(args []string) {
 		sc.Buffer(make([]byte, 64*1024), 64*1024)
 		for sc.Scan() {
 			var c agentproto.Command
-			if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
+			line := sc.Bytes()
+			err := json.Unmarshal(line, &c)
+			agentproto.Wipe(line) // the raw line held the key in base64
+			if err != nil {
 				emit(agentproto.Event{Ev: agentproto.EvReply, Err: "bad command line"})
 				continue
 			}

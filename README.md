@@ -31,7 +31,7 @@ Only key_IDs travel, never keys. From the second rotation on, PROPOSE travels en
 
 ### Repository
 
-| | |
+| folder | note |
 |---|---|
 | `meshtastic/` | `qkdradio`: talks to the radio over USB, writes keys into its RAM, rewrites them after a radio reboot |
 | `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup; `mockkms`: a simulated pair of QKD boxes for testing |

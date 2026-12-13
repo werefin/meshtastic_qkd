@@ -113,6 +113,7 @@ func kmsConfig(c *config.Config) etsi014.Config {
 		ServerName:     c.KMS.ServerName,
 		VerifyHostname: c.VerifyHostname(),
 		KeyBits:        c.KMS.KeyBits,
+		RequirePQ:      c.KMS.RequirePQ,
 	}
 }
 
@@ -139,6 +140,7 @@ func agentArgs(c *config.Config) []string {
 		"-channel-name", c.Radio.ChannelName,
 		"-control", strconv.Itoa(c.Radio.ControlChannel),
 		"-control-name", c.Radio.ControlName,
+		"-hops", strconv.Itoa(c.Radio.HopLimit),
 		"-storage", c.Radio.Storage,
 		"-scrub=" + strconv.FormatBool(c.ScrubOn()),
 		"-park-on-exit=" + strconv.FormatBool(c.ParkOnExit()),
@@ -169,6 +171,18 @@ func cmdRun(args []string) int {
 		log.Error(logx.TagTLS, "%v", err)
 		return 1
 	}
+	sctx, scancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if st, err := kms.Status(sctx); err != nil {
+		log.Warn(logx.TagKey, "QKD box not reachable yet: %v (retried at every rotation)", err)
+	} else {
+		log.Info(logx.TagKey, "QKD box %s to %s, %d-bit keys, %d in stock", st.SourceKME, st.TargetKME, st.KeySize, st.StoredKeyCount)
+		if t := kms.TLS(); t.PostQuantum {
+			log.Info(logx.TagTLS, "session with the box: %s", t)
+		} else {
+			log.Warn(logx.TagTLS, "session with the box: %s: keys reach this Pi under classical key exchange only", t)
+		}
+	}
+	scancel()
 	if r, err := certs.Inspect(c.CertsDir); err == nil {
 		log.Info(logx.TagTLS, "SAE %s, client certificate %s, valid until %s", c.KMS.LocalSAE, r.Subject, r.NotAfter.Format(time.DateOnly))
 		for _, w := range r.Warnings {
@@ -178,7 +192,7 @@ func cmdRun(args []string) int {
 
 	radio := link.NewProcRadio(radioBinary(c), agentArgs(c), log)
 	node := link.New(link.Options{
-		Role: c.Role, Interval: c.Interval.Duration, MaxKeyAge: c.KeyMaxAge(), Confirm: true, AppLayer: c.AppLayerOn(),
+		Role: c.Role, Interval: c.Interval.Duration, MaxKeyAge: c.KeyMaxAge(), Confirm: true, AppLayer: c.AppLayerOn(), Hops: c.Radio.HopLimit,
 		ControlKey: link.ControlKey(c.KMS.LocalSAE, c.KMS.RemoteSAE, c.Secret()),
 		Peer:       c.Peer, Listen: c.Listen,
 		StateDir: c.StateDir, StatusFile: c.StatusFile,

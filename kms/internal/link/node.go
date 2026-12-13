@@ -40,6 +40,7 @@ import (
 type KeySource interface {
 	EncKeys(ctx context.Context, n int) ([]etsi014.Key, error)
 	DecKey(ctx context.Context, keyID string) (etsi014.Key, error)
+	DecKeys(ctx context.Context, ids []string) ([]etsi014.Key, error)
 	Status(ctx context.Context) (etsi014.Status, error)
 }
 
@@ -51,6 +52,8 @@ type Options struct {
 	MaxKeyAge  time.Duration // park the radio when no rotation succeeded for this long, 0 never
 	Confirm    bool          // master sends ACTIVE, proving master-->slave under the new key too
 	AppLayer   bool          // master: fetch a second key per rotation for application messages (AES-256-GCM)
+	Hops       int           // hop limit of the radios' broadcasts: 0 direct range, more with relays, scales the waits
+	HelloGap   time.Duration // HELLO from the slave starts a rotation at most this often, so forged HELLOs cannot drain the box; 0 means 1m
 	ControlKey []byte
 	StateDir   string
 	StatusFile string
@@ -101,7 +104,7 @@ type Node struct {
 	in       chan frame
 	udp      *net.UDPConn
 	peerAddr *net.UDPAddr
-	lastDec  time.Time
+	lastBad  time.Time // slave: last PROPOSE that failed at the box or at the tag check
 
 	mu     sync.Mutex
 	cur    *activeKey
@@ -111,6 +114,8 @@ type Node struct {
 	status Status
 	app    appState
 
+	lastRotate time.Time // master: when the last rotation started, for the HELLO limit
+
 	// slave only, touched by its loop goroutine alone
 	next      *activeKey
 	nextUntil time.Time
@@ -119,6 +124,9 @@ type Node struct {
 }
 
 func New(opt Options, kms KeySource, radio Radio, log *logx.Logger) *Node {
+	if opt.HelloGap == 0 {
+		opt.HelloGap = time.Minute
+	}
 	n := &Node{opt: opt, kms: kms, radio: radio, log: log, used: map[string]time.Time{}, in: make(chan frame, 32)}
 	n.status.Role = opt.Role
 	n.loadState()
@@ -186,13 +194,16 @@ func (n *Node) self() uint32 {
 	return 0
 }
 
-// hop is the budget for one message to cross: airtime plus firmware queueing and the receiver's processing
+// hop is the budget for one message to cross one radio hop: airtime of the largest message plus firmware queueing and processing
 func (n *Node) hop() time.Duration {
 	if n.opt.Hop > 0 {
 		return n.opt.Hop
 	}
-	return airtime(n.preset(), 44) + 600*time.Millisecond
+	return airtime(n.preset(), 61) + 400*time.Millisecond
 }
+
+// path is the budget for one message to reach the other Pi, through relays when the hop limit allows them
+func (n *Node) path() time.Duration { return n.hop() * time.Duration(1+n.opt.Hops) }
 
 func (n *Node) preset() string {
 	if ri := n.radio.Info(); ri != nil {
@@ -330,7 +341,15 @@ func (n *Node) runMaster(ctx context.Context) error {
 				return ctx.Err()
 			}
 			if ok && f.msg.Type == msgHello && n.helloOutOfStep(f) {
-				due = time.Now()
+				// at most one HELLO-driven rotation per HelloGap: the control channel key is not secret without a pairing secret, and
+				// each rotation spends keys from the box and airtime; a genuine HELLO is still served, just not sooner than the gap
+				if next := n.lastRotate.Add(n.opt.HelloGap); next.After(time.Now()) {
+					if next.Before(due) {
+						due = next
+					}
+				} else {
+					due = time.Now()
+				}
 			}
 		}
 		err := n.rotate(ctx)
@@ -365,9 +384,9 @@ func (n *Node) helloOutOfStep(f frame) bool {
 
 func (n *Node) rotate(ctx context.Context) error {
 	started := time.Now()
+	n.lastRotate = started
 	epoch := n.nextEpoch()
 	self := n.self()
-	hop := n.hop()
 
 	want := 1
 	if n.opt.AppLayer {
@@ -420,7 +439,7 @@ func (n *Node) rotate(ctx context.Context) error {
 			slot = agentproto.SlotQKD
 		}
 		n.send(ctx, slot, propose)
-		deadline := time.Now().Add(3*hop + 3*time.Second) // there, dec_keys on the slave's box, back
+		deadline := time.Now().Add(2*n.path() + 3*time.Second) // there, dec_keys on the slave's box, back
 		for !accepted {
 			f, ok := n.recv(ctx, deadline)
 			if !ok {
@@ -454,7 +473,8 @@ func (n *Node) rotate(ctx context.Context) error {
 		return fmt.Errorf("local radio: %w", prepErr)
 	}
 
-	delay := 2*hop + 500*time.Millisecond
+	// the slave has the key staged when it ACCEPTs, so SWITCH only has to arrive: one path plus a margin
+	delay := n.path() + 300*time.Millisecond
 	sw := wireMsg{Type: msgSwitch, Epoch: epoch, Delay: uint16(delay.Milliseconds())}
 	sw.seal(nk.mat, self)
 	n.send(ctx, accept.slot, sw)
@@ -472,7 +492,7 @@ func (n *Node) rotate(ctx context.Context) error {
 
 	confirmed := false
 	for attempt := 1; attempt <= 4 && !confirmed && ctx.Err() == nil; attempt++ {
-		deadline := time.Now().Add(3 * hop)
+		deadline := time.Now().Add(2*n.path() + time.Second)
 		for !confirmed {
 			f, ok := n.recv(ctx, deadline)
 			if !ok {
@@ -546,36 +566,38 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 			n.reject(ctx, m, rejectReplay)
 			return
 		}
-		if time.Since(n.lastDec) < time.Second {
-			return // unauthenticated input must not drive the box: at most one dec_keys a second
+		if time.Since(n.lastBad) < time.Second {
+			return // after a failure, unauthenticated input waits a second before it may drive the box again; good proposals never wait
 		}
-		n.lastDec = time.Now()
 		if m.AppKeyID != "" && (!etsi014.ValidKeyID(m.AppKeyID) || m.AppKeyID == m.KeyID) {
 			return
 		}
-		k, err := n.kms.DecKey(ctx, m.KeyID)
+		ids := []string{m.KeyID}
+		if m.AppKeyID != "" {
+			ids = append(ids, m.AppKeyID)
+		}
+		got, err := n.kms.DecKeys(ctx, ids) // both keys in one request
 		if err != nil {
+			n.lastBad = time.Now()
 			n.setKMSError(err)
-			n.log.Error(logx.TagKey, "epoch %d: dec_keys %s: %v", m.Epoch, m.KeyID, err)
+			n.log.Error(logx.TagKey, "epoch %d: dec_keys %v: %v", m.Epoch, ids, err)
 			n.reject(ctx, m, rejectKMS)
 			return
 		}
-		n.markUsed(m.KeyID)
+		var k etsi014.Key
 		var appKey []byte
-		if m.AppKeyID != "" {
-			ak, err := n.kms.DecKey(ctx, m.AppKeyID)
-			if err != nil {
-				agentproto.Wipe(k.Bytes)
-				n.setKMSError(err)
-				n.log.Error(logx.TagKey, "epoch %d: dec_keys %s (application key): %v", m.Epoch, m.AppKeyID, err)
-				n.reject(ctx, m, rejectKMS)
-				return
+		for _, g := range got {
+			n.markUsed(g.ID)
+			switch g.ID {
+			case m.KeyID:
+				k = g
+			case m.AppKeyID:
+				appKey = g.Bytes
 			}
-			n.markUsed(m.AppKeyID)
-			appKey = ak.Bytes
 		}
 		nk := newKey(m.Epoch, m.KeyID, k.Bytes, m.AppKeyID, appKey)
 		if !m.verify(nk.mat, f.from) {
+			n.lastBad = time.Now()
 			nk.wipe()
 			n.log.Error(logx.TagErr, "epoch %d: PROPOSE from %s fails the key confirmation for key_ID %s: different key, or forged; key discarded",
 				m.Epoch, nodeName(f.from), m.KeyID)
@@ -628,7 +650,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 			return
 		}
 		n.log.Info(logx.TagPSK, "epoch %d: radio switched to key_ID %s (check value %s)", p.epoch, p.id, fp)
-		sleepUntil(time.Now().Add(n.hop()/2), ctx.Done()) // let the master's radio switch before answering under the new key
+		sleepUntil(time.Now().Add(300*time.Millisecond), ctx.Done()) // let the master's radio finish its own switch before answering under the new key
 		n.mu.Lock()
 		cur = n.cur
 		n.mu.Unlock()

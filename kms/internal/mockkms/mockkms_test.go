@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,4 +184,58 @@ func TestPOSTVariantsAndErrorBody(t *testing.T) {
 		t.Fatalf("POST dec_keys: %v %d", err, resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+// Both keys in one POST dec_keys, a post-quantum hybrid handshake, and a resumed session after the connection is dropped
+func TestDecKeysTLSAndResumption(t *testing.T) {
+	m := start(t, 10)
+	a := m.client(t, m.urlA, "sae-a", "SAE_B")
+	b := m.client(t, m.urlB, "sae-b", "SAE_A")
+	ctx := context.Background()
+
+	keys, err := a.EncKeys(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.DecKeys(ctx, []string{keys[0].ID, keys[1].ID})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("DecKeys: %v %d", err, len(got))
+	}
+	for i := range keys {
+		if got[i].ID != keys[i].ID || !bytes.Equal(got[i].Bytes, keys[i].Bytes) {
+			t.Fatal("POST dec_keys returned different keys")
+		}
+	}
+
+	if info := a.TLS(); !info.PostQuantum || info.Version != "TLS 1.3" {
+		t.Fatalf("session with the box: %s", info)
+	}
+	a.CloseIdleConnections()
+	if _, err := a.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if info := a.TLS(); !info.Resumed || !info.PostQuantum {
+		t.Fatalf("second session not resumed with a post-quantum key exchange: %s", info)
+	}
+}
+
+// The client enforces TLS 1.3: a box that speaks at most TLS 1.2 is refused before any key moves
+func TestTLS12BoxRefused(t *testing.T) {
+	m := start(t, 10)
+	cert, err := tls.LoadX509KeyPair(filepath.Join(m.dir, "kme-a.crt"), filepath.Join(m.dir, "kme-a.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"key_size":256}`))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MaxVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+
+	c := m.client(t, srv.URL+"/api/v1/keys", "sae-a", "SAE_B")
+	_, err = c.Status(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "protocol version") {
+		t.Fatalf("a TLS 1.2 box must be refused, got %v", err)
+	}
 }

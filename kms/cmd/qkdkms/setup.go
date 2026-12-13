@@ -264,8 +264,11 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
-# read-only view of the system, no home directories, private /tmp
+# read-only view of the system, no home directories, private /tmp, no shared IPC, only its own processes in /proc
 ProtectSystem=strict
+PrivateIPC=yes
+RemoveIPC=yes
+ProcSubset=pid
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

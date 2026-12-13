@@ -63,6 +63,7 @@ type Session struct {
 	waiters map[uint32]chan packet
 	dump    *dumpState
 
+	hops     atomic.Uint32 // hop limit of broadcasts; 0 reaches the direct neighbour only, nobody relays it
 	packets  chan Packet
 	done     chan struct{}
 	err      error
@@ -99,10 +100,14 @@ func NewSession(rw io.ReadWriteCloser, device string, log *logx.Logger) *Session
 		packets: make(chan Packet, 16),
 		done:    make(chan struct{}),
 	}
+	s.hops.Store(3)
 	go s.readLoop()
 	go s.heartbeatLoop()
 	return s
 }
+
+// SetHopLimit sets how far broadcasts travel: 0 for two radios in direct range, more only with relays between them
+func (s *Session) SetHopLimit(n uint32) { s.hops.Store(min(n, 7)) }
 
 func (s *Session) Done() <-chan struct{}  { return s.done }
 func (s *Session) Packets() <-chan Packet { return s.packets }
@@ -210,7 +215,7 @@ func (s *Session) CommitEdit(ctx context.Context) error {
 
 // SendBroadcast transmits payload on a channel, encrypted by the firmware under that channel's PSK
 func (s *Session) SendBroadcast(channel uint32, port uint64, payload []byte) error {
-	pkt := encodeMeshPacket(Broadcast, channel, s.newID(), 3, encodeData(port, payload, false))
+	pkt := encodeMeshPacket(Broadcast, channel, s.newID(), s.hops.Load(), encodeData(port, payload, false))
 	return s.send(toRadioWithPacket(pkt))
 }
 

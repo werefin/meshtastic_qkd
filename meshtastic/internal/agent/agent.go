@@ -37,6 +37,7 @@ type Config struct {
 	Device      string
 	Channel     int32
 	ChannelName string // name for a secondary QKD channel; the primary keeps its name, since that name picks the LoRa frequency slot
+	Hops        uint32 // hop limit of the agent's broadcasts, 0 = direct neighbour only
 	Control     int32  // control channel slot, -1 for none
 	ControlName string // its name
 	Storage     string
@@ -143,6 +144,7 @@ func (a *Agent) onConnect(ctx context.Context, s *radio.Session) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 
+	s.SetHopLimit(a.cfg.Hops)
 	info := s.Info()
 	ch, ok := info.Channels[a.cfg.Channel]
 	if !ok {

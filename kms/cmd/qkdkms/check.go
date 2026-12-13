@@ -64,6 +64,8 @@ func cmdCheck(args []string) int {
 		st, err := kms.Status(ctx)
 		cancel()
 		switch {
+		case err != nil && strings.Contains(err.Error(), "protocol version"):
+			line("FAIL", "QKD box", "the box does not offer TLS 1.3, which this system requires: enable TLS 1.3 on the box's key port")
 		case err != nil:
 			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in the key port? box address %s?)", err, c.KMS.URL))
 		default:
@@ -73,6 +75,11 @@ func cmdCheck(args []string) int {
 			}
 			if st.StoredKeyCount == 0 {
 				line("WARN", "", "no keys in stock: is the QKD link up?")
+			}
+			if t := kms.TLS(); t.PostQuantum {
+				line("OK", "", "TLS: "+t.String())
+			} else {
+				line("WARN", "", "TLS: "+t.String()+": the box offers no post-quantum key exchange, keys reach the Pi under classical TLS")
 			}
 		}
 	}

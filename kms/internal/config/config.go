@@ -45,6 +45,7 @@ type KMS struct {
 	ServerName     string `json:"server_name,omitempty"`
 	VerifyHostname *bool  `json:"verify_hostname,omitempty"`
 	KeyBits        int    `json:"key_bits"`
+	RequirePQ      bool   `json:"require_pq_tls,omitempty"` // refuse a TLS session with the box without the post-quantum hybrid key exchange
 }
 
 type Radio struct {
@@ -53,6 +54,7 @@ type Radio struct {
 	ChannelName    string `json:"channel_name"`
 	ControlChannel int    `json:"control_channel"`
 	ControlName    string `json:"control_name"`
+	HopLimit       int    `json:"hop_limit"` // 0: the two radios hear each other directly; 1-3 only with relays between the buildings
 	Storage        string `json:"storage"`
 	Scrub          *bool  `json:"scrub_flash,omitempty"`
 	ParkOnExit     *bool  `json:"park_on_exit,omitempty"`
@@ -143,6 +145,9 @@ func (c *Config) Validate() error {
 		bad("max_key_age must be 0 (never) or longer than one interval plus a minute")
 	}
 	r := c.Radio
+	if r.HopLimit < 0 || r.HopLimit > 7 {
+		bad("radio.hop_limit must be 0..7")
+	}
 	if r.Storage != "ram" && r.Storage != "flash" {
 		bad("radio.storage must be ram or flash")
 	}

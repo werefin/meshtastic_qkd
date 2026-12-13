@@ -1,13 +1,11 @@
 ## Deploy
 
-### What you need, per building
-
 | part | note |
 |---|---|
 | Raspberry Pi Zero 2 W | Raspberry Pi OS Lite 64-bit |
-| USB OTG hub with Ethernet, or an Ethernet HAT | the Zero has one USB port, and it needs both the radio and the cable to the box |
+| USB OTG hub with Ethernet, or an Ethernet HAT | Zero has one USB port, and it needs both the radio and the cable to the box |
 | Seeed Wio Tracker L1, or any Meshtastic radio | stock firmware |
-| the QKD box's key port | plus that SAE's certificate bundle from the box |
+| QKD box's key port | plus that SAE's certificate bundle from the box |
 
 The cable from the box's key port goes into the hub's Ethernet port, the radio into one of its USB ports, the hub into the Pi.
 
@@ -97,8 +95,10 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 | `role` | | `master` or `slave` |
 | `interval` | `10m` | minimum 2m |
 | `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box and the two SAE IDs |
+| `kms.require_pq_tls` | `false` | refuse a session with the box that lacks the post-quantum key exchange |
 | `radio.channel` | `0` | slot carrying the QKD key |
 | `radio.control_channel` | `1` | slot the Pis coordinate on |
+| `radio.hop_limit` | `0` | `0` when the two radios hear each other directly; `1` to `3` only with relays between the buildings |
 | `radio.storage` | `ram` | `flash` also saves each key to flash, not recommended |
 | `app_layer` | `true` | second key per rotation for `send` / `listen` |
 | `max_key_age` | 3 x interval | no rotation for this long: radios parked on random keys |
@@ -111,6 +111,7 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 |---|---|
 | QKD box FAIL, timeout | key port cable, `-ip` subnet, box URL |
 | `certificate signed by unknown authority` | `sudo qkdkms certs trust-kms` |
+| `protocol version not supported` | the box offers TLS 1.2 at most; this system requires TLS 1.3, enable it on the box |
 | `KMS answered 401` | certificate CN is not the SAE the box expects |
 | `KMS answered 503` | box has no keys, QKD link down |
 | radio not reachable | USB cable, hub power, `qkdradio list` |

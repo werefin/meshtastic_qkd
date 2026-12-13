@@ -5,6 +5,7 @@
 package etsi014
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,7 +33,34 @@ type Config struct {
 	ServerName     string // overrides the name checked in the server certificate
 	VerifyHostname bool   // false: chain to CAFile still required, only the name check is skipped (boxes with IP-less, CN-only certificates)
 	KeyBits        int    // 256 for AES-256
+	RequirePQ      bool   // refuse a session without the post-quantum hybrid key exchange
 	Timeout        time.Duration
+}
+
+// TLSInfo is what the last session with the box negotiated
+type TLSInfo struct {
+	Version     string
+	KeyExchange string
+	Cipher      string
+	PostQuantum bool
+	Resumed     bool
+}
+
+func (t TLSInfo) String() string {
+	if t.Version == "" {
+		return "no session yet"
+	}
+	s := t.Version + ", " + t.KeyExchange
+	if t.PostQuantum {
+		s += " (post-quantum hybrid)"
+	} else {
+		s += " (classical only)"
+	}
+	s += ", " + t.Cipher
+	if t.Resumed {
+		s += ", resumed"
+	}
+	return s
 }
 
 type Key struct {
@@ -59,7 +87,19 @@ type Client struct {
 
 	mu          sync.Mutex
 	defaultBits int
+	noPOST      bool // the box refused POST dec_keys once, use GET from then on
+	tlsInfo     TLSInfo
 }
+
+// TLS reports the last negotiated session with the box
+func (c *Client) TLS() TLSInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tlsInfo
+}
+
+// CloseIdleConnections drops kept-alive connections, the next request starts a new (resumed) session
+func (c *Client) CloseIdleConnections() { c.hc.CloseIdleConnections() }
 
 // TLSConfig builds the client side of the mutual TLS session with the box: client certificate from disk, server verified against CAFile, never
 // skipped
@@ -83,8 +123,18 @@ func TLSConfig(cfg Config) (*tls.Config, error) {
 	tc := &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      pool,
-		MinVersion:   tls.VersionTLS12,
 		ServerName:   cfg.ServerName,
+		// TLS 1.3 only: forward secrecy and AEAD always, an encrypted handshake, nothing to downgrade to; a box limited to TLS 1.2 is refused
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		// The QKD keys travel inside this session: prefer the post-quantum hybrid key exchange, so a recording of the key port cannot be
+		// decrypted later by a quantum computer; classical X25519 and P-256 only if the box offers nothing better
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256},
+		// Resume sessions between rotations: TLS 1.3 resumption in Go is always psk_dhe_ke, a fresh key exchange, so forward secrecy holds
+		ClientSessionCache: tls.NewLRUClientSessionCache(4),
+	}
+	if cfg.RequirePQ {
+		tc.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
 	}
 	if !cfg.VerifyHostname {
 		// Same chain verification Go does, minus the host name: InsecureSkipVerify only hands verification over to VerifyConnection
@@ -186,7 +236,56 @@ func (c *Client) EncKeys(ctx context.Context, n int) ([]Key, error) {
 	if def != c.cfg.KeyBits {
 		u += fmt.Sprintf("&size=%d", c.cfg.KeyBits)
 	}
-	return c.fetch(ctx, u, n, "")
+	return c.fetch(ctx, u, n, nil)
+}
+
+// DecKeys fetches several keys in one POST dec_keys, as the standard allows; a box that refuses POST gets one GET per key from then on
+func (c *Client) DecKeys(ctx context.Context, ids []string) ([]Key, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("etsi014: no key_ID")
+	}
+	for _, id := range ids {
+		if !ValidKeyID(id) {
+			return nil, errors.New("etsi014: malformed key_ID")
+		}
+	}
+	c.mu.Lock()
+	noPOST := c.noPOST
+	c.mu.Unlock()
+	if len(ids) > 1 && !noPOST {
+		type kid struct {
+			KeyID string `json:"key_ID"`
+		}
+		body := struct {
+			KeyIDs []kid `json:"key_IDs"`
+		}{}
+		for _, id := range ids {
+			body.KeyIDs = append(body.KeyIDs, kid{id})
+		}
+		b, _ := json.Marshal(body)
+		keys, status, err := c.fetchPOST(ctx, c.base+"/dec_keys", b, ids)
+		if err == nil {
+			return keys, nil
+		}
+		if status != http.StatusMethodNotAllowed && status != http.StatusNotFound && status != http.StatusNotImplemented {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.noPOST = true
+		c.mu.Unlock()
+	}
+	out := make([]Key, 0, len(ids))
+	for _, id := range ids {
+		k, err := c.DecKey(ctx, id)
+		if err != nil {
+			for _, o := range out {
+				wipe(o.Bytes)
+			}
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, nil
 }
 
 // DecKey fetches the key the master was given, by key_ID, as slave
@@ -194,23 +293,40 @@ func (c *Client) DecKey(ctx context.Context, keyID string) (Key, error) {
 	if !ValidKeyID(keyID) {
 		return Key{}, errors.New("etsi014: malformed key_ID")
 	}
-	keys, err := c.fetch(ctx, c.base+"/dec_keys?key_ID="+url.QueryEscape(keyID), 1, keyID)
+	keys, err := c.fetch(ctx, c.base+"/dec_keys?key_ID="+url.QueryEscape(keyID), 1, []string{keyID})
 	if err != nil {
 		return Key{}, err
 	}
 	return keys[0], nil
 }
 
-func (c *Client) fetch(ctx context.Context, u string, n int, want string) ([]Key, error) {
-	var resp struct {
-		Keys []struct {
-			ID  string `json:"key_ID"`
-			Key string `json:"key"`
-		} `json:"keys"`
-	}
-	if err := c.get(ctx, u, &resp); err != nil {
+type keysResponse struct {
+	Keys []struct {
+		ID  string `json:"key_ID"`
+		Key string `json:"key"`
+	} `json:"keys"`
+}
+
+func (c *Client) fetch(ctx context.Context, u string, n int, want []string) ([]Key, error) {
+	var resp keysResponse
+	if _, err := c.do(ctx, http.MethodGet, u, nil, &resp); err != nil {
 		return nil, err
 	}
+	return c.keysFrom(resp, n, want)
+}
+
+func (c *Client) fetchPOST(ctx context.Context, u string, body []byte, want []string) ([]Key, int, error) {
+	var resp keysResponse
+	status, err := c.do(ctx, http.MethodPost, u, body, &resp)
+	if err != nil {
+		return nil, status, err
+	}
+	keys, err := c.keysFrom(resp, len(want), want)
+	return keys, status, err
+}
+
+// keysFrom checks the box's answer: the right number of keys, valid distinct key_IDs, exactly the ones asked for, the right length
+func (c *Client) keysFrom(resp keysResponse, n int, want []string) ([]Key, error) {
 	if len(resp.Keys) != n {
 		return nil, fmt.Errorf("etsi014: expected %d key(s), got %d", n, len(resp.Keys))
 	}
@@ -221,8 +337,8 @@ func (c *Client) fetch(ctx context.Context, u string, n int, want string) ([]Key
 			return nil, errors.New("etsi014: KMS returned a malformed or repeated key_ID")
 		}
 		seen[k.ID] = true
-		if want != "" && k.ID != want {
-			return nil, fmt.Errorf("etsi014: asked for key_ID %s, got %s", want, k.ID)
+		if want != nil && !contains(want, k.ID) {
+			return nil, fmt.Errorf("etsi014: got key_ID %s, which was not asked for", k.ID)
 		}
 		b, err := base64.StdEncoding.DecodeString(k.Key)
 		if err != nil {
@@ -237,20 +353,36 @@ func (c *Client) fetch(ctx context.Context, u string, n int, want string) ([]Key
 }
 
 func (c *Client) get(ctx context.Context, u string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	_, err := c.do(ctx, http.MethodGet, u, nil, out)
+	return err
+}
+
+func (c *Client) do(ctx context.Context, method, u string, reqBody []byte, out any) (int, error) {
+	var rd io.Reader
+	if reqBody != nil {
+		rd = bytes.NewReader(reqBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("etsi014: %w", err)
+		return 0, fmt.Errorf("etsi014: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.TLS != nil {
+		c.recordTLS(resp.TLS)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("etsi014: reading response: %w", err)
+		return resp.StatusCode, fmt.Errorf("etsi014: reading response: %w", err)
 	}
+	defer wipe(body) // it held key material
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
 			Message string `json:"message"`
@@ -259,12 +391,40 @@ func (c *Client) get(ctx context.Context, u string, out any) error {
 		if e.Message == "" {
 			e.Message = http.StatusText(resp.StatusCode)
 		}
-		return fmt.Errorf("etsi014: KMS answered %d: %s", resp.StatusCode, logx.Clean(e.Message))
+		return resp.StatusCode, fmt.Errorf("etsi014: KMS answered %d: %s", resp.StatusCode, logx.Clean(e.Message))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("etsi014: decoding response: %w", err)
+		return resp.StatusCode, fmt.Errorf("etsi014: decoding response: %w", err)
 	}
-	return nil
+	return resp.StatusCode, nil
+}
+
+func (c *Client) recordTLS(cs *tls.ConnectionState) {
+	info := TLSInfo{
+		Version:     tls.VersionName(cs.Version),
+		KeyExchange: cs.CurveID.String(),
+		Cipher:      tls.CipherSuiteName(cs.CipherSuite),
+		PostQuantum: cs.CurveID == tls.X25519MLKEM768 || cs.CurveID == tls.SecP256r1MLKEM768 || cs.CurveID == tls.SecP384r1MLKEM1024,
+		Resumed:     cs.DidResume,
+	}
+	c.mu.Lock()
+	c.tlsInfo = info
+	c.mu.Unlock()
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func wipe(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
 }
 
 // ValidKeyID accepts what ETSI 014 KMSes issue, UUIDs and the like, and rejects anything that could smuggle text into logs or URLs

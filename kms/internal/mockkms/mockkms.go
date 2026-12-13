@@ -119,7 +119,7 @@ func (p *Pair) Start(ctx context.Context, lnA, lnB net.Listener) error {
 				Certificates: []tls.Certificate{cert},
 				ClientCAs:    pool,
 				ClientAuth:   tls.RequireAndVerifyClientCert,
-				MinVersion:   tls.VersionTLS12,
+				MinVersion:   tls.VersionTLS13,
 			},
 			ErrorLog: nil,
 		}
