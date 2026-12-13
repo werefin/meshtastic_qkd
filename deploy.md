@@ -1,0 +1,119 @@
+## Deploy
+
+### What you need, per building
+
+| part | note |
+|---|---|
+| Raspberry Pi Zero 2 W | Raspberry Pi OS Lite 64-bit |
+| USB OTG hub with Ethernet, or an Ethernet HAT | the Zero has one USB port, and it needs both the radio and the cable to the box |
+| Seeed Wio Tracker L1, or any Meshtastic radio | stock firmware |
+| the QKD box's key port | plus that SAE's certificate bundle from the box |
+
+The cable from the box's key port goes into the hub's Ethernet port, the radio into one of its USB ports, the hub into the Pi.
+
+### Prepare the two radios, once
+
+On a laptop with the Meshtastic CLI, each radio in turn:
+
+```bash
+meshtastic --set lora.region EU_868 --set lora.modem_preset LONG_FAST
+meshtastic --ch-index 0 --ch-set name qkd
+meshtastic --set bluetooth.mode RANDOM_PIN        # or: --set bluetooth.enabled false
+```
+
+Same region, preset and channel name on both radios.
+
+### Build, on the laptop
+
+```bash
+./build.sh            # dist/arm64: qkdkms, qkdradio, mockkms, SHA256SUMS
+./build.sh amd64      # mockkms for the laptop
+```
+
+Static binaries. The Pi needs no Go, no Python, no Docker.
+
+### Test without a box
+
+`mockkms` simulates two QKD boxes speaking ETSI 014 over mutual TLS.
+
+```bash
+./dist/amd64/mockkms -hosts 192.168.1.50      # the laptop's address as the Pis see it
+```
+
+It prints the setup line for each Pi. Copy `mockkms-pki/sae-a/` to Pi A and `mockkms-pki/sae-b/` to Pi B. Then:
+
+```bash
+curl -X POST 127.0.0.1:8080/eve         # eavesdropper on the fiber: no more keys, radios go quiet
+curl -X POST 127.0.0.1:8080/link/up     # fiber back: radios re-key by themselves
+curl 127.0.0.1:8080/status
+```
+
+### Set up each Pi
+
+Copy `qkdkms`, `qkdradio`, `SHA256SUMS` and the certificate bundle to the Pi:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+
+# building A
+sudo ./qkdkms setup -role master \
+    -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B \
+    -certs sae_a.p12 -keyport eth0 -ip 192.168.10.20/24
+
+# building B
+sudo ./qkdkms setup -role slave \
+    -kms https://192.168.20.1/api/v1/keys -local-sae SAE_B -remote-sae SAE_A \
+    -certs sae_b.p12 -keyport eth0 -ip 192.168.20.20/24
+```
+
+Setup installs both binaries, the config, the certificates, a firewall on the key port and the service. Then plug in the radio and the key port cable. The service starts at boot.
+
+`-certs` takes a `.p12` bundle or PEM files (`client.crt,client.key,ca.crt`). If the bundle has no CA, add `-trust-kms` while the Pi is on the key port: it shows the box's certificate fingerprint before trusting it. To make the private key on the Pi instead, run `sudo qkdkms certs request`, have the box sign the CSR, then pass `-certs signed.crt,ca.crt`. Run setup again to change anything.
+
+### Check and run
+
+```bash
+sudo qkdkms check           # OK / WARN / FAIL for certificates, box, radio, host
+sudo qkdkms status
+journalctl -u qkdkms -f
+sudo qkdkms send "hello"    # on one Pi
+sudo qkdkms listen          # on the other
+```
+
+After each rotation the log shows that the radio did not reboot:
+
+```
+[OK] key_ID 4ce667fd-...: no reboot: same serial session 15s after the write, key still active, in RAM only, flash untouched
+```
+
+Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl stop qkdkms`.
+
+### Config
+
+`/etc/qkdkms/config.json`, written by setup:
+
+| field | default | |
+|---|---|---|
+| `role` | | `master` or `slave` |
+| `interval` | `10m` | minimum 2m |
+| `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box and the two SAE IDs |
+| `radio.channel` | `0` | slot carrying the QKD key |
+| `radio.control_channel` | `1` | slot the Pis coordinate on |
+| `radio.storage` | `ram` | `flash` also saves each key to flash, not recommended |
+| `app_layer` | `true` | second key per rotation for `send` / `listen` |
+| `max_key_age` | 3 x interval | no rotation for this long: radios parked on random keys |
+| `pairing_secret` | | hex, same on both Pis, hides the control channel too |
+| `peer` | | other Pi's UDP host:port, only if the two networks route to each other |
+
+### Troubleshooting
+
+| problem | fix |
+|---|---|
+| QKD box FAIL, timeout | key port cable, `-ip` subnet, box URL |
+| `certificate signed by unknown authority` | `sudo qkdkms certs trust-kms` |
+| `KMS answered 401` | certificate CN is not the SAE the box expects |
+| `KMS answered 503` | box has no keys, QKD link down |
+| radio not reachable | USB cable, hub power, `qkdradio list` |
+| `REFUSING to key this radio` | the line names the setting and the CLI command that fixes it |
+| `no key confirmation after 4 proposals` | other Pi down, out of range, different region, preset or channel name |
+| `fails the key confirmation` | the boxes gave different keys, or a forged message; nothing was switched |

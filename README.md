@@ -1,71 +1,52 @@
 ## QKD-keyed Meshtastic
 
-Uses quantum-distributed keys as the AES-256 encryption keys for a LoRa mesh. A key taken from a QKD pool becomes the Meshtastic channel key on two Seeed
-Wio Tracker L1 Pro nodes, so every packet between them, including ordinary phone app messages, is encrypted under it.
+Fresh keys from two QKD boxes go straight into two LoRa radios every few minutes. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
 
-Go, standard library only. Runs on a laptop or a Raspberry Pi.
+### Setup per building
 
-### Layout
+Each building has a QKD box, linked to the other building's box by the QKD fiber. A Raspberry Pi Zero 2 W sits on the box's key port, runs `qkdkms` and `qkdradio`, and talks to the box over ETSI 014 with mutual TLS. A Meshtastic radio hangs on the Pi's USB, and the two radios talk over LoRa 868 MHz.
 
-```
-meshtastic/   the working system, proven on hardware
-kms/          fuller KMS: dashboard, audit log, live ETSI GS QKD 014
-pi_guide.md       Raspberry Pi setup and automatic rotation
-```
+The two Pis share no network: they agree on each key over the radio itself. The key goes into the radio's RAM, so there is no reboot and no flash write, and the key is gone at power-off. The radios keep stock Meshtastic firmware; nothing is installed on them.
 
-Start with `meshtastic`. `kms` adds a web dashboard, a JSON-lines audit log and live key retrieval from QKD box endpoints over mutual TLS instead of a static pool file.
+### Two keys per rotation
 
-### Quick start
+| key | held by | protects |
+|---|---|---|
+| channel key | both radios, RAM only | every packet on the channel, AES-256 |
+| application key | both Pis, memory only | `qkdkms send` / `listen` messages, AES-256-GCM, inside the channel encryption |
 
-Two radios plugged in, then:
+### How the two Pis agree on a key
 
-```bash
-cd meshtastic
-./provision.sh
-```
+| message | from | what happens |
+|---|---|---|
+| `enc_keys` | Pi A (master) to its box | the box hands out two fresh keys and their key_IDs |
+| PROPOSE | Pi A to Pi B | carries the two key_IDs, tagged with the keys |
+| `dec_keys` | Pi B to its box | the box hands out the same two keys; Pi B checks the tag |
+| ACCEPT | Pi B to Pi A | tagged with the keys: Pi B holds them too |
+| SWITCH | Pi A to Pi B | both radios change key at the same moment |
+| SWITCHED | Pi B to Pi A | sent under the new key: the radio link works with it |
+| ACTIVE | Pi A to Pi B | sent under the new key, the same proof the other way |
 
-It takes a fresh key from the pool, writes it into both radios, verifies they agree, and sends a test message over the air. After that the radios can be unplugged: the key lives in their flash and no computer is needed to use them. Full detail in [meshtastic/README.md](meshtastic/README.md).
+Only key_IDs travel, never keys. From the second rotation on, PROPOSE travels encrypted under the current key.
 
-### Hardware
+### Repository
 
-Two Seeed Wio Tracker L1 Pro nodes running stock Meshtastic firmware, region `EU_868`, same modem preset. Nothing from this repo is installed on the
-radios; both tools drive them over USB serial.
+| | |
+|---|---|
+| `meshtastic/` | `qkdradio`: talks to the radio over USB, writes keys into its RAM, rewrites them after a radio reboot |
+| `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup; `mockkms`: a simulated pair of QKD boxes for testing |
+| `internal/` | shared by both |
 
-For rotation, a Raspberry Pi 3 or newer with both radios docked. See [pi_guide.md](pi_guide.md).
-
-### What works
-
-A message encrypted under a real QKD key crossing the LoRa link and decrypting on the far node, in about 1.3 seconds on `LONG_FAST`. Verified repeatedly on hardware.
-
-Three firmware behaviours cost real time to find and are worth knowing if you write your own Meshtastic client:
-
-- `want_config_id` must be sent on connect, or the firmware never streams packets back and the client can transmit but never receive
-- the sending node's serial stream must be drained even when nothing reads it, or its config dump fills the buffer and the node stalls before it sends
-- `MeshPacket.id` and `hop_limit` must be set on every packet
-
-### What this is and is not
-
-AES-256 key was distributed by QKD, and no RSA or ECDH was used to establish it, so there is nothing here for a future quantum computer to break retroactively. It is **not** information-theoretically secure, only a one-time pad inherits that property from QKD. AES-256 is quantum-resistant, which is a weaker and different claim. The key sits readable in device flash, and one key protects all traffic until it is rotated.
-
-Provenance is a separate argument from cryptography: to show the keys are quantum in origin, present the `key_ID` in both the tool output and the key pool, together with your QBER and secret key rate readings.
-
-### Key material
-
-`keys/` holds the key pool and its wrapping key in both projects. Neither is committed; `.gitignore` covers `keys/`, `.pool_key`, `qkd_keys*.csv`, `config.json` and the certificate directories. Treat anything in `keys/` as secret.
-
-### Logs
-
-Every tool and script writes the same line format:
-
-```
-2026/08/04 11:53:53.950 [INFO] MESHCHAT[51098] [KEY] using key_ID 347cc7d6 (32 bytes, AES-256)
-```
-
-Tags: `POOL` `KEY` `PSK` `CFG` `REQ` `SND` `RCV` `CRY` `ROT` `OK` `ERR`.
-
-### Tests
+### Commands
 
 ```bash
-cd meshtastic && go test ./...     # crypto, protobuf, pool unwrap
-cd kms && go run ./cmd/smoketest   # same ground, no hardware needed
+./build.sh                              # binaries for the Pi in dist/arm64
+sudo ./qkdkms setup ...                 # once per Pi, see deploy.md
+sudo qkdkms check                       # is everything working
+sudo qkdkms status                      # current key, last rotation, the other Pi
+sudo qkdkms send "hello"                # application message to the other Pi
+sudo qkdkms listen                      # messages from the other Pi
+go test -race ./...
 ```
+
+Hardware, setup, testing without a box and troubleshooting are in [deploy.md](deploy.md). What is protected, how, and the limits are in [security.md](security.md).

@@ -1,26 +1,23 @@
-# Secrets
-keys/
-*.pool_key
-.pool_key
-qkd_keys*.csv
-*-psk.txt
-certs/*.crt
-certs/*.key
+# Secrets: certificates, private keys, bundles, configs
+*.key
+*.crt
+*.csr
+*.pem
+*.p12
+*.pfx
 config.json
+config.json.bak
 
-# Runtime state
-state/
-logs/
-*.log
-*.jsonl
+# Mock KMS PKI, made by mockkms on first run
+mockkms-pki/
 
 # Build output
-/kms_rpi/kms
-/kms_rpi/kms-arm64
-/meshtastic_qkd/qkdkey
-/meshtastic_qkd/meshchat
+/dist/
 
-# Tooling
+# Runtime state and logs
+*.log
+
+# Editors and tools
 .claude/
-.claude/settings.json
-.claude/settings.local.json
+.vscode/
+.idea/

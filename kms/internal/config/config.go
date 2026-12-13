@@ -1,113 +1,191 @@
-// Package config loads the KMS configuration: two SAE identities, two QKD endpoints and two Meshtastic serial links in one process
+// Package config is /etc/qkdkms/config.json: unknown fields are rejected, so a typo cannot silently fall back to a default
 package config
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"time"
 )
 
-// MeshtasticLinkConfig configures one Wio Tracker's serial connection and optional QKD-to-channel-PSK push behavior
-type MeshtasticLinkConfig struct {
-	Device  string `json:"device"`
-	ToAddr  uint32 `json:"to_addr"`
-	Channel uint64 `json:"channel"`
+const (
+	RoleMaster = "master" // calls enc_keys on its box and drives the rotation
+	RoleSlave  = "slave"  // calls dec_keys on its box with the key_ID the master sends
 
-	// Experimental: also push each new QKD key directly into this Meshtastic channel's PSK via the AdminMessage handshake, instead of only relying
-	PushPSKToChannel bool   `json:"push_psk_to_channel"`
-	PSKChannelIndex  uint32 `json:"psk_channel_index"` // usually 0 (primary channel)
-	PSKChannelName   string `json:"psk_channel_name"`  // optional, cosmetic
+	DefaultPort = "7845"
+)
+
+// Duration reads "10m", "90s", "0" from JSON
+type Duration struct{ time.Duration }
+
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string like \"10m\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	d.Duration = v
+	return nil
 }
 
-type SAEConfig struct {
-	Name        string `json:"name"`
-	BaseURL     string `json:"base_url"`
-	ClientCert  string `json:"client_cert"`
-	ClientKey   string `json:"client_key"`
-	CACert      string `json:"ca_cert"`
-	LocalSAEID  string `json:"local_sae_id"`
-	RemoteSAEID string `json:"remote_sae_id"`
-	SkipVerify  bool   `json:"skip_verify_TESTING_ONLY"`
+type KMS struct {
+	URL            string `json:"url"`
+	LocalSAE       string `json:"local_sae_id"`
+	RemoteSAE      string `json:"remote_sae_id"`
+	ServerName     string `json:"server_name,omitempty"`
+	VerifyHostname *bool  `json:"verify_hostname,omitempty"`
+	KeyBits        int    `json:"key_bits"`
+}
 
-	Meshtastic MeshtasticLinkConfig `json:"meshtastic"`
+type Radio struct {
+	Device         string `json:"device"`
+	Channel        int    `json:"channel"`
+	ChannelName    string `json:"channel_name"`
+	ControlChannel int    `json:"control_channel"`
+	ControlName    string `json:"control_name"`
+	Storage        string `json:"storage"`
+	Scrub          *bool  `json:"scrub_flash,omitempty"`
+	ParkOnExit     *bool  `json:"park_on_exit,omitempty"`
+	Binary         string `json:"binary,omitempty"`
 }
 
 type Config struct {
-	Alice SAEConfig `json:"alice"`
-	Bob   SAEConfig `json:"bob"`
-
-	// QKDSource selects where keys come from: "etsi014" (default, polls live QKD box endpoints per Alice/Bob config above) or "csv"
-	QKDSource string `json:"qkd_source"`
-
-	// Only used when QKDSource == "csv", single shared file: Alice consumes rows sequentially, Bob looks keys up by ID in the same file
-	CSV struct {
-		Path           string `json:"path"`
-		Encoding       string `json:"encoding"`         // "base64" (default) or "hex"
-		StatePath      string `json:"state_path"`       // persists "next unused row" index across restarts
-		ValuePrefix    string `json:"value_prefix"`     // e.g. "enc:" if every value is tagged that way
-		PoolKeyPath    string `json:"pool_key_path"`    // the key source-style .pool_key file --> enables real unwrap
-		AllowAnyLength bool   `json:"allow_any_length"` // testing only --> see qkdbox.CSVConfig docs
-	} `json:"csv"`
-
-	RotationIntervalSeconds int `json:"rotation_interval_seconds"`
-
-	KeysStatePath string `json:"keys_state_path"`
-	AuditLogPath  string `json:"audit_log_path"`
-
-	ListenAddr string `json:"listen_addr"`
-	APIToken   string `json:"api_token"`
+	Role          string    `json:"role"`
+	Interval      Duration  `json:"interval"`
+	KMS           KMS       `json:"kms"`
+	Radio         Radio     `json:"radio"`
+	Peer          string    `json:"peer,omitempty"`           // other Pi as UDP host:port, only if the two networks route to each other
+	Listen        string    `json:"listen,omitempty"`         // UDP listen address when peer is set
+	PairingSecret string    `json:"pairing_secret,omitempty"` // hex, same on both Pis: makes the control channel confidential as well
+	AppLayer      *bool     `json:"app_layer,omitempty"`      // a second QKD key per rotation for application messages, AES-256-GCM
+	MaxKeyAge     *Duration `json:"max_key_age,omitempty"`
+	CertsDir      string    `json:"certs_dir"`
+	StateDir      string    `json:"state_dir"`
+	StatusFile    string    `json:"status_file"`
 }
 
-func (c Config) RotationInterval() time.Duration {
-	if c.RotationIntervalSeconds <= 0 {
-		return 5 * time.Minute
+func Default(role string) *Config {
+	t := true
+	return &Config{
+		Role:       role,
+		Interval:   Duration{10 * time.Minute},
+		CertsDir:   "/etc/qkdkms/certs",
+		StateDir:   "/var/lib/qkdkms",
+		StatusFile: "/run/qkdkms/status.json",
+		KMS:        KMS{KeyBits: 256, VerifyHostname: &t},
+		Radio: Radio{Device: "auto", Channel: 0, ChannelName: "qkd", ControlChannel: 1, ControlName: "qkdctl",
+			Storage: "ram", Scrub: &t, ParkOnExit: &t},
 	}
-	return time.Duration(c.RotationIntervalSeconds) * time.Second
 }
 
-func Load(path string) (Config, error) {
-	var c Config
-	data, err := os.ReadFile(path)
+func Load(path string) (*Config, error) {
+	st, err := os.Stat(path)
 	if err != nil {
-		return c, fmt.Errorf("config: reading %s: %w", path, err)
+		return nil, err
 	}
-	if err := json.Unmarshal(data, &c); err != nil {
-		return c, fmt.Errorf("config: parsing %s: %w", path, err)
+	if st.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s is writable by other users (mode %o), anyone could point it at another box: chmod 640", path, st.Mode().Perm())
 	}
-	if c.Alice.Meshtastic.Device == "" || c.Bob.Meshtastic.Device == "" {
-		return c, fmt.Errorf("config: both alice.meshtastic.device and bob.meshtastic.device are required")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
-	if c.Alice.Meshtastic.Device == c.Bob.Meshtastic.Device {
-		return c, fmt.Errorf("config: alice and bob must use different serial devices (got %q for both)", c.Alice.Meshtastic.Device)
+	var probe struct {
+		Role string `json:"role"`
 	}
-	if c.ListenAddr == "" {
-		c.ListenAddr = "127.0.0.1:8080"
+	json.Unmarshal(b, &probe)
+	c := Default(probe.Role)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	// Dashboard exposes decrypted message text and can trigger rotation, so refuse to start unauthenticated
-	if c.APIToken == "" {
-		return c, fmt.Errorf("config: api_token is required, generate one with: openssl rand -hex 32")
+	return c, c.Validate()
+}
+
+func (c *Config) Validate() error {
+	var errs []string
+	bad := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+
+	if c.Role != RoleMaster && c.Role != RoleSlave {
+		bad("role must be %q or %q", RoleMaster, RoleSlave)
 	}
-	if c.KeysStatePath == "" {
-		c.KeysStatePath = "keys/active.json"
+	if !strings.HasPrefix(c.KMS.URL, "https://") {
+		bad("kms.url must be the box's https ETSI 014 base, e.g. https://192.168.10.1/api/v1/keys")
 	}
-	if c.AuditLogPath == "" {
-		c.AuditLogPath = "logs/audit.jsonl"
+	if c.KMS.LocalSAE == "" || c.KMS.RemoteSAE == "" {
+		bad("kms.local_sae_id and kms.remote_sae_id are required")
 	}
-	if c.QKDSource == "" {
-		c.QKDSource = "etsi014"
+	if c.KMS.KeyBits != 128 && c.KMS.KeyBits != 256 {
+		bad("kms.key_bits must be 256 (AES-256) or 128 (AES-128)")
 	}
-	if c.QKDSource != "etsi014" && c.QKDSource != "csv" {
-		return c, fmt.Errorf("config: qkd_source must be \"etsi014\" or \"csv\", got %q", c.QKDSource)
+	floor := 2 * time.Minute // over the radio a rotation costs a few seconds of airtime, EU_868 allows 10%
+	if c.Peer != "" {
+		floor = 30 * time.Second
+		if _, _, err := net.SplitHostPort(c.Peer); err != nil {
+			bad("peer must be host:port (%v)", err)
+		}
 	}
-	if c.QKDSource == "csv" && c.CSV.Path == "" {
-		return c, fmt.Errorf("config: csv.path is required when qkd_source is \"csv\"")
+	if c.Interval.Duration < floor {
+		bad("interval must be at least %s", floor)
 	}
-	if c.Alice.Name == "" {
-		c.Alice.Name = "alice"
+	if age := c.KeyMaxAge(); age > 0 && age < c.Interval.Duration+time.Minute {
+		bad("max_key_age must be 0 (never) or longer than one interval plus a minute")
 	}
-	if c.Bob.Name == "" {
-		c.Bob.Name = "bob"
+	r := c.Radio
+	if r.Storage != "ram" && r.Storage != "flash" {
+		bad("radio.storage must be ram or flash")
 	}
-	return c, nil
+	if r.Channel < 0 || r.Channel > 7 {
+		bad("radio.channel must be 0..7")
+	}
+	if r.ControlChannel < 0 || r.ControlChannel > 7 || r.ControlChannel == r.Channel {
+		bad("radio.control_channel must be 0..7 and differ from radio.channel")
+	}
+	if (r.Channel > 0 && r.ChannelName == "") || (r.ControlChannel > 0 && r.ControlName == "") {
+		bad("secondary channels need a name")
+	}
+	if c.PairingSecret != "" {
+		if b, err := hex.DecodeString(c.PairingSecret); err != nil || len(b) < 16 {
+			bad("pairing_secret must be at least 16 bytes in hex (openssl rand -hex 32)")
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New("config: " + strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// KeyMaxAge is how long a key may stay in the radio without a successful rotation before the radio is parked on a random key, 0 never; the
+// default, three intervals, fails closed when rotation stops while tolerating a missed cycle or two
+func (c *Config) KeyMaxAge() time.Duration {
+	if c.MaxKeyAge == nil {
+		return 3 * c.Interval.Duration
+	}
+	return c.MaxKeyAge.Duration
+}
+
+func (c *Config) Secret() []byte {
+	b, _ := hex.DecodeString(c.PairingSecret)
+	return b
+}
+
+func (c *Config) ScrubOn() bool        { return c.Radio.Scrub == nil || *c.Radio.Scrub }
+func (c *Config) AppLayerOn() bool     { return c.AppLayer == nil || *c.AppLayer }
+func (c *Config) ParkOnExit() bool     { return c.Radio.ParkOnExit == nil || *c.Radio.ParkOnExit }
+func (c *Config) VerifyHostname() bool { return c.KMS.VerifyHostname == nil || *c.KMS.VerifyHostname }
+
+func (c *Config) Marshal() []byte {
+	b, _ := json.MarshalIndent(c, "", "  ")
+	return append(b, '\n')
 }
