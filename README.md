@@ -1,4 +1,4 @@
-## QKD-keyed Meshtastic
+## Meshtastic QKD
 
 Fresh keys from two QKD boxes go straight into two LoRa radios every few minutes. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
 
@@ -50,3 +50,7 @@ go test -race ./...
 ```
 
 Hardware, setup, testing without a box and troubleshooting are in [deploy.md](deploy.md). What is protected, how, and the limits are in [security.md](security.md).
+
+### License
+
+MIT, see [LICENSE](LICENSE).
