@@ -1,10 +1,5 @@
-// qkdradio is the part that goes through the radio. It runs on the Pi, not on the radio: the radio keeps its stock Meshtastic firmware, and
-// qkdradio drives it over USB through the same serial API the phone app uses, putting keys into its channel PSK without a reboot
-//
-//	qkdradio agent   run under qkdkms, JSON lines on stdin and stdout, never by hand
-//	qkdradio info    what the radio holds: node, firmware, LoRa settings, key check value, exposure
-//	qkdradio scrub   leave a random key in the radio's flash and reboot it, for decommissioning
-//	qkdradio list    serial devices attached
+// qkdradio runs on the Pi and drives the radio (stock Meshtastic firmware) over USB, putting keys into its channel PSK without a reboot;
+// subcommands: agent (under qkdkms only), info, scrub (decommissioning), list
 package main
 
 import (

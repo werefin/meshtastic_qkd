@@ -1,11 +1,5 @@
-// qkdkms is the KMS side on each Raspberry Pi: it takes fresh keys from the local QKD box over ETSI GS QKD 014, agrees on them with the other
-// Pi over the radio (master: enc_keys, slave: dec_keys), and has qkdradio put them into the LoRa radio's channel PSK every interval
-//
-//	sudo ./qkdkms setup ...      everything, once: config, certificates, key port, firewall, service
-//	sudo qkdkms check            verify certificates, QKD box, radio and host
-//	sudo qkdkms status           what the running service is doing
-//	sudo qkdkms certs ...        certificate tasks on their own
-//	     qkdkms run              what systemd runs
+// qkdkms is the KMS side on each Pi: fresh keys from the QKD box over ETSI GS QKD 014, agreed with the other Pi over the radio,
+// written into the radio's channel PSK by qkdradio; subcommands setup, check, status, send, listen, certs, run
 package main
 
 import (

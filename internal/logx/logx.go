@@ -1,6 +1,5 @@
-// Package logx writes the project's one log line format:
-//
-//	2026/12/13 11:53:53.950123 [INFO] KMS[812] [KEY] enc_keys gave key_ID 9f1c... (256 bits)
+// Package logx writes the one log line format:
+// 2026/12/13 11:53:53.950123 [INFO] KMS[812] [KEY] enc_keys gave key_ID 9f1c... (256 bits)
 package logx
 
 import (

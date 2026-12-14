@@ -1,13 +1,5 @@
-// Package agent keeps one radio holding the keys qkdkms asks for: it owns the serial port, writes keys into channel PSKs without a reboot,
-// proves each write by reading it back, and writes them again by itself whenever the radio reconnects
-//
-// Two slots: the QKD channel, which carries traffic under the rotating QKD key, and the control channel, which the two Pis use to agree on
-// the next key when they do not share a current one (first start, after a failure). Both live in RAM only
-//
-// The no-reboot write: AdminMessage.set_channel to the local node runs handleSetChannel, which ends in saveChanges(SEGMENT_CHANNELS, false),
-// so set_channel never reboots. With storage "ram" the agent first opens an edit transaction (begin_edit_settings), which makes saveChanges
-// skip the flash write as well: the key changes in RAM and takes effect on the next packet. Only commit_edit_settings would save and reboot,
-// and the agent never sends one
+// Package agent keeps one radio holding the keys qkdkms asks for, in RAM only: set_channel inside an open edit transaction never saves
+// to flash and never reboots (only commit_edit_settings would); each write is read back, and rewritten after any reconnect
 package agent
 
 import (
@@ -54,8 +46,15 @@ type Config struct {
 type staged struct {
 	key   []byte
 	keyID string
-	raw   []byte
+	raw   []byte // the set_channel message, it carries the key too
 	sess  *radio.Session
+}
+
+func (p *staged) wipe() {
+	if p != nil {
+		agentproto.Wipe(p.key)
+		agentproto.Wipe(p.raw)
+	}
 }
 
 type Agent struct {
@@ -73,6 +72,10 @@ type Agent struct {
 	pending   *staged
 	blocked   []string // exposure problems of the connected radio, while set no QKD key is written
 	ctrlKey   []byte
+	closing   bool // Shutdown started: no command may write a key any more
+
+	// Ownership: desired, ctrlKey and pending belong to the agent alone and change only under mu; a caller's buffer is copied on the way in,
+	// and code running outside mu works on its own copy, wiped when done, so a wipe elsewhere can never pull a key out from under a write
 
 	lastScrub    time.Time
 	scrubReboots int
@@ -189,18 +192,20 @@ func (a *Agent) onConnect(ctx context.Context, s *radio.Session) {
 		a.openTx(ctx, s)
 	}
 	a.mu.Lock()
-	ctrl := a.ctrlKey
+	ctrl := clone(a.ctrlKey)
 	a.mu.Unlock()
 	if ctrl != nil {
 		if _, err := a.writeSlot(ctx, s, agentproto.SlotControl, ctrl); err != nil {
 			a.log.Error(logx.TagPSK, "control channel: %v", err)
 		}
+		agentproto.Wipe(ctrl)
 	}
 
 	a.mu.Lock()
-	key, keyID := a.desired, a.desiredID
+	key, keyID := clone(a.desired), a.desiredID
 	blocked := len(a.blocked) > 0
 	a.mu.Unlock()
+	defer agentproto.Wipe(key)
 	if blocked {
 		// whatever the channel holds is exposed, replace it with a key nobody has
 		if fp, err := a.writeSlot(ctx, s, agentproto.SlotQKD, randomKey()); err == nil {
@@ -238,6 +243,7 @@ func (a *Agent) onDisconnect(s *radio.Session) {
 		a.sess = nil
 		a.ready = make(chan struct{})
 	}
+	a.pending.wipe()
 	a.pending = nil
 	scrubbedRecently := !a.lastScrub.IsZero() && time.Since(a.lastScrub) < 30*time.Second
 	if scrubbedRecently {
@@ -259,10 +265,8 @@ func (a *Agent) onDisconnect(s *radio.Session) {
 	a.cfg.Emit(agentproto.Event{Ev: agentproto.EvDisconnected, Err: fmt.Sprint(s.Err())})
 }
 
-// hygiene runs before the edit transaction opens: right after a radio boot RAM equals flash, so a channel holding a key that is not one of
-// our parking keys means flash holds a key (an old provision, or a phone's commit). Overwriting it now, with no transaction open, persists the
-// overwrite. If a transaction is still open from an earlier session the overwrite stays in RAM, which is harmless: flash was cleaned before that
-// transaction was opened
+// hygiene runs before the edit transaction opens: right after a boot RAM equals flash, so a key that is not one of our parking keys is
+// in flash, and overwriting it now persists the overwrite; within a session it only touches RAM, which is harmless
 func (a *Agent) hygiene(ctx context.Context, s *radio.Session, node uint32, ch radio.Channel) {
 	if a.isClean(node, ch) {
 		return
@@ -352,6 +356,12 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 		reply.Err = err.Error()
 		return reply
 	}
+	a.mu.Lock()
+	closing := a.closing
+	a.mu.Unlock()
+	if closing && c.Cmd != agentproto.CmdInfo {
+		return fail(errors.New("agent shutting down"))
+	}
 
 	switch c.Cmd {
 	case agentproto.CmdPrepare:
@@ -371,18 +381,21 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 		if err != nil {
 			return fail(err)
 		}
-		raw, err := a.rewrite(agentproto.SlotQKD, ch, c.Key)
+		own := clone(c.Key) // caller wipes its buffer as soon as Handle returns
+		raw, err := a.rewrite(agentproto.SlotQKD, ch, own)
 		if err != nil {
+			agentproto.Wipe(own)
 			return fail(err)
 		}
 		if a.cfg.Storage == StorageRAM && !a.isTxOpen() {
 			a.openTx(ctx, s)
 		}
 		a.mu.Lock()
-		a.pending = &staged{key: c.Key, keyID: c.KeyID, raw: raw, sess: s}
+		a.pending.wipe()
+		a.pending = &staged{key: own, keyID: c.KeyID, raw: raw, sess: s}
 		a.mu.Unlock()
 		reply.OK = true
-		reply.KeyFP = agentproto.Fingerprint(c.Key)
+		reply.KeyFP = agentproto.Fingerprint(own)
 		return reply
 
 	case agentproto.CmdGo:
@@ -392,74 +405,78 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 		a.pending = nil
 		s := a.sess
 		a.mu.Unlock()
-		if p != nil {
-			a.hold(p.key, p.keyID) // held from now on, so a reconnect writes it back even if this write fails
-		}
 		if p == nil {
 			a.opMu.Unlock()
 			return fail(errors.New("go without prepare"))
 		}
+		a.hold(p.key, p.keyID) // agent's own copy, held from now on: a reconnect writes it back even if this write fails
+		key := a.heldCopy()
+		defer agentproto.Wipe(p.raw)
 		if err := a.exposed(); err != nil {
 			a.opMu.Unlock()
+			agentproto.Wipe(key)
 			return fail(err)
 		}
 		reply.KeyID = p.keyID
 		if s == nil {
 			a.opMu.Unlock()
+			agentproto.Wipe(key)
 			return fail(errors.New("radio not connected, the key is held and will be written when it reconnects"))
 		}
 		var fp string
 		var err error
 		if s == p.sess {
-			fp, err = a.writeRaw(ctx, s, a.cfg.Channel, p.raw, p.key)
+			fp, err = a.writeRaw(ctx, s, a.cfg.Channel, p.raw, key)
 		} else {
-			fp, err = a.writeSlot(ctx, s, agentproto.SlotQKD, p.key)
+			fp, err = a.writeSlot(ctx, s, agentproto.SlotQKD, key)
 		}
 		a.opMu.Unlock()
 		if err != nil {
+			agentproto.Wipe(key)
 			return fail(err)
 		}
-		go a.settle(ctx, s, p.key, p.keyID)
+		go a.settle(ctx, s, key, p.keyID) // settle owns key and wipes it
 		reply.OK = true
 		reply.KeyFP = fp
 		return reply
 
 	case agentproto.CmdAbort:
 		a.mu.Lock()
-		if a.pending != nil && !bytes.Equal(a.pending.key, a.desired) {
-			agentproto.Wipe(a.pending.key)
-		}
+		a.pending.wipe()
 		a.pending = nil
 		a.mu.Unlock()
 		reply.OK = true
 		return reply
 
 	case agentproto.CmdApply, agentproto.CmdPark:
-		key, keyID := c.Key, c.KeyID
+		own, keyID := clone(c.Key), c.KeyID
 		if c.Cmd == agentproto.CmdPark {
-			key, keyID = randomKey(), "parked"
+			own, keyID = randomKey(), "parked"
 			reply.KeyID = keyID
 		}
-		if err := checkKey(key); err != nil {
+		if err := checkKey(own); err != nil {
 			return fail(err)
 		}
 		if c.Cmd == agentproto.CmdApply {
 			if err := a.exposed(); err != nil {
+				agentproto.Wipe(own)
 				return fail(err)
 			}
 		}
-		a.hold(key, keyID)
+		a.hold(own, keyID)
 		s, err := a.waitSession(ctx, 10*time.Second)
 		if err != nil {
 			return fail(fmt.Errorf("%w, the key is held and will be written when it connects", err))
 		}
+		key := a.heldCopy()
 		a.opMu.Lock()
 		fp, err := a.writeSlot(ctx, s, agentproto.SlotQKD, key)
 		a.opMu.Unlock()
 		if err != nil {
+			agentproto.Wipe(key)
 			return fail(err)
 		}
-		go a.settle(ctx, s, key, keyID)
+		go a.settle(ctx, s, key, keyID) // settle owns key and wipes it
 		reply.OK = true
 		reply.KeyFP = fp
 		return reply
@@ -472,10 +489,12 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 			return fail(err)
 		}
 		a.mu.Lock()
-		a.ctrlKey = append([]byte{}, c.Key...)
-		ctrl := a.ctrlKey
+		agentproto.Wipe(a.ctrlKey)
+		a.ctrlKey = clone(c.Key)
+		ctrl := clone(a.ctrlKey)
 		s := a.sess
 		a.mu.Unlock()
+		defer agentproto.Wipe(ctrl)
 		if s != nil {
 			a.opMu.Lock()
 			_, err := a.writeSlot(ctx, s, agentproto.SlotControl, ctrl)
@@ -525,14 +544,21 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 	return fail(fmt.Errorf("unknown command %q", c.Cmd))
 }
 
-// hold makes key the one the radio must carry, wiping the key it replaces
+// hold makes key, which the agent must own, the one the radio carries, wiping the key it replaces
 func (a *Agent) hold(key []byte, keyID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.desired != nil && !bytes.Equal(a.desired, key) {
+	if !sameBuffer(a.desired, key) {
 		agentproto.Wipe(a.desired)
 	}
 	a.desired, a.desiredID = key, keyID
+}
+
+// heldCopy is a private copy of the held key for work done outside mu
+func (a *Agent) heldCopy() []byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return clone(a.desired)
 }
 
 func (a *Agent) exposed() error {
@@ -547,6 +573,7 @@ func (a *Agent) exposed() error {
 // Shutdown parks the radio on a random key when ParkOnExit is set: if the guarding service stops, the radio stops speaking under the QKD key
 func (a *Agent) Shutdown(ctx context.Context) {
 	a.mu.Lock()
+	a.closing = true
 	s := a.sess
 	held := a.desired != nil
 	a.mu.Unlock()
@@ -565,11 +592,14 @@ func (a *Agent) Shutdown(ctx context.Context) {
 			a.log.Warn(logx.TagPSK, "clearing control channel on exit: %v", err)
 		}
 	}
+	a.opMu.Lock() // wait for any command still writing
 	a.mu.Lock()
 	agentproto.Wipe(a.desired)
 	agentproto.Wipe(a.ctrlKey)
-	a.desired, a.ctrlKey = nil, nil
+	a.pending.wipe()
+	a.desired, a.ctrlKey, a.pending = nil, nil, nil
 	a.mu.Unlock()
+	a.opMu.Unlock()
 	if s != nil {
 		s.Close()
 	}
@@ -649,6 +679,7 @@ func (a *Agent) rewrite(slot string, ch radio.Channel, key []byte) ([]byte, erro
 // settle is the proof there was no reboot: the firmware schedules reboots seconds ahead, so the same serial session surviving the settle
 // window with the key still readable means none happened. In ram mode a reboot would also have lost the key
 func (a *Agent) settle(ctx context.Context, s *radio.Session, key []byte, keyID string) {
+	defer agentproto.Wipe(key) // settle owns this copy
 	t := time.NewTimer(a.cfg.Settle)
 	defer t.Stop()
 	ev := agentproto.Event{Ev: agentproto.EvSettled, KeyID: keyID, KeyFP: agentproto.Fingerprint(key)}
@@ -807,6 +838,18 @@ func (a *Agent) rememberPark(node uint32, park []byte) {
 	if err := os.WriteFile(tmp, b, 0o600); err == nil {
 		os.Rename(tmp, a.statePath(node))
 	}
+}
+
+func sameBuffer(x, y []byte) bool {
+	return len(x) > 0 && len(y) > 0 && &x[0] == &y[0]
+}
+
+// clone copies a key into a buffer the agent owns; nil stays nil
+func clone(b []byte) []byte {
+	if b == nil {
+		return nil
+	}
+	return append(make([]byte, 0, len(b)), b...)
 }
 
 func checkKey(k []byte) error {

@@ -118,3 +118,28 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 | `REFUSING to key this radio` | the line names the setting and the CLI command that fixes it |
 | `no key confirmation after 4 proposals` | other Pi down, out of range, different region, preset or channel name |
 | `fails the key confirmation` | the boxes gave different keys, or a forged message; nothing was switched |
+
+### Releases and updates
+
+| workflow | runs | does |
+|---|---|---|
+| `ci` | every push to main, every pull request, weekly | format, vet, staticcheck, govulncheck, race tests, builds every architecture, fuzzes every parser for a minute |
+| `release` | only when you start it, from `main` | tests, builds arm64, armv6 and amd64, tags the commit, publishes the archives with `SHA256SUMS` and signed build provenance |
+| `go-update` | weekly | when a newer stable Go exists, bumps `go.mod`, runs the race tests and opens a pull request |
+| Dependabot | weekly | pull requests for newer GitHub Actions and Go modules |
+
+Once everything is tested, release from the Actions tab (release, Run workflow, enter the version), or:
+
+```bash
+gh workflow run release -f version=v1.0.0
+```
+
+On the Pi, check a downloaded archive before unpacking it:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+gh attestation verify meshtastic_qkd_v1.0.0_linux_arm64.tar.gz --repo werefin/meshtastic_qkd
+```
+
+For `go-update` to open pull requests, enable "Allow GitHub Actions to create and approve pull requests" under Settings, Actions, General.
+

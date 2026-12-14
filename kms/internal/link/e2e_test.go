@@ -54,12 +54,11 @@ func TestFullStackWithMockBoxes(t *testing.T) {
 	go func() { defer wg.Done(); s.Run(ctx) }()
 	go func() { defer wg.Done(); m.Run(ctx) }()
 
-	waitFor(t, 15*time.Second, "two rotations from the mock boxes", func() bool { return fires(mr) >= 2 && fires(sr) >= 2 && m.isInSync() })
-	mk, _ := mr.state()
-	sk, _ := sr.state()
-	if !bytes.Equal(mk, sk) || m.currentID() != s.currentID() {
-		t.Fatal("radios disagree")
-	}
+	waitFor(t, 15*time.Second, "two rotations from the mock boxes, both radios on one key", func() bool {
+		mk, _ := mr.state()
+		sk, _ := sr.state()
+		return fires(mr) >= 2 && fires(sr) >= 2 && m.isInSync() && bytes.Equal(mk, sk) && m.currentID() == s.currentID()
+	})
 
 	// Eve taps the fiber: the boxes discard their stock and stop; rotation fails, and the radios park once the key is older than max_key_age
 	boxes.SetLink(false, true)

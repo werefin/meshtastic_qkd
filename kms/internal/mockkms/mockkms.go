@@ -1,16 +1,5 @@
-// Package mockkms simulates a pair of QKD boxes' key management entities, KME A and KME B, joined by a QKD link, behind the ETSI GS QKD 014
-// v1.1.1 REST API, so qkdkms can be tested end to end without hardware
-//
-// What it reproduces from the standard:
-//   - GET /api/v1/keys/{slave_SAE_ID}/status
-//   - GET and POST /api/v1/keys/{slave_SAE_ID}/enc_keys   (number, size; POST body may carry extension_mandatory, which is refused)
-//   - GET and POST /api/v1/keys/{master_SAE_ID}/dec_keys  (key_ID, or POST key_IDs)
-//   - Key container {"keys":[{"key_ID","key"}]}, error body {"message","details"}, codes 400, 401, 503
-//   - mutual TLS, the calling SAE identified by its client certificate's CN, each KME serving only its own SAE
-//   - a key handed to the master is retrievable exactly once, by the slave it was issued for, at the other KME
-//
-// And from a QKD link: keys accrue at a rate up to a maximum stock, and stop when the link goes down; an admin endpoint on localhost takes the
-// link down, brings it up, or plays an eavesdropper (the stock is discarded, as a real system does when QBER exceeds its threshold)
+// Package mockkms simulates two QKD boxes' KMEs behind ETSI GS QKD 014 v1.1.1: status, enc_keys, dec_keys (GET and POST), mutual TLS,
+// each key delivered once to the right SAE; keys accrue at a set rate, and an admin endpoint cuts the link or plays an eavesdropper
 package mockkms
 
 import (
@@ -51,6 +40,22 @@ type Config struct {
 type reservation struct {
 	master, slave string
 	key           []byte
+	at            time.Time
+}
+
+// reserveTTL: a key the slave never fetched expires, as on a real KMS, so the mock's memory stays bounded
+const reserveTTL = 10 * time.Minute
+
+// expire drops reservations older than reserveTTL, wiping their keys; the caller holds mu
+func (p *Pair) expire() {
+	for id, r := range p.reserved {
+		if time.Since(r.at) > reserveTTL {
+			for i := range r.key {
+				r.key[i] = 0
+			}
+			delete(p.reserved, id)
+		}
+	}
 }
 
 // Pair is the two KMEs and the QKD link between them; the shared state is what the boxes keep in sync over their own classical channel
@@ -329,6 +334,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 		etsiError(w, 503, msg)
 		return
 	}
+	p.expire()
 	p.stock -= number * per
 	var keys []map[string]string
 	var ids []string
@@ -336,7 +342,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 		key := make([]byte, size/8)
 		rand.Read(key)
 		id := uuid()
-		p.reserved[id] = reservation{master: caller, slave: k.peerSAE, key: key}
+		p.reserved[id] = reservation{master: caller, slave: k.peerSAE, key: key, at: time.Now()}
 		keys = append(keys, map[string]string{"key_ID": id, "key": base64.StdEncoding.EncodeToString(key)})
 		ids = append(ids, id)
 	}
@@ -374,6 +380,7 @@ func (k *kme) decKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	}
 
 	p.mu.Lock()
+	p.expire()
 	var missing []map[string]any
 	for _, id := range ids {
 		res, ok := p.reserved[id]

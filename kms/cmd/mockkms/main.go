@@ -1,11 +1,5 @@
-// mockkms stands in for a pair of QKD boxes while none is available: two ETSI GS QKD 014 key management entities joined by a simulated QKD
-// link, with their own mutual-TLS PKI. A test tool for a laptop on the bench, never deployed on the Pis
-//
-//	./mockkms -hosts 192.168.1.50            first run writes the PKI to ./mockkms-pki and prints the setup line for each Pi
-//	curl -X POST 127.0.0.1:8080/link/down    stop distilling keys (stock kept until used)
-//	curl -X POST 127.0.0.1:8080/eve          eavesdropper: link down, stock and pending keys discarded
-//	curl -X POST 127.0.0.1:8080/link/up
-//	curl 127.0.0.1:8080/status
+// mockkms stands in for a pair of QKD boxes on the bench: two ETSI GS QKD 014 KMEs, a simulated QKD link and their own PKI;
+// admin on 127.0.0.1:8080: POST /link/down, /link/up, /eve (eavesdropper), GET /status
 package main
 
 import (

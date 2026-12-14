@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,13 @@ func (r *fakeRadio) Send(_ context.Context, slot string, port uint32, payload []
 		o.mu.Unlock()
 		if slotThere != "" {
 			ev := agentproto.Event{Ev: agentproto.EvRx, Slot: slotThere, From: r.node, Port: port, Payload: s.payload}
-			go func(o *fakeRadio) { time.Sleep(20 * time.Millisecond); o.rx <- ev }(o) // airtime
+			go func(o *fakeRadio) { // airtime; a full receive queue drops the packet, as a radio would
+				time.Sleep(20 * time.Millisecond)
+				select {
+				case o.rx <- ev:
+				default:
+				}
+			}(o)
 		}
 	}
 	return nil
@@ -278,13 +285,16 @@ func waitFor(t *testing.T, d time.Duration, what string, cond func() bool) {
 
 func fires(r *fakeRadio) int { _, f := r.state(); return f }
 
+// sameKeys waits for both radios to hold one key: right at a switch they may differ for a few milliseconds, which is expected
 func sameKeys(t *testing.T, p *pair) []byte {
 	t.Helper()
-	mk, _ := p.mr.state()
-	sk, _ := p.sr.state()
-	if !bytes.Equal(mk, sk) {
-		t.Fatal("radios hold different keys")
-	}
+	var mk []byte
+	waitFor(t, 5*time.Second, "both radios on the same key", func() bool {
+		var sk []byte
+		mk, _ = p.mr.state()
+		sk, _ = p.sr.state()
+		return bytes.Equal(mk, sk)
+	})
 	return mk
 }
 
@@ -563,5 +573,59 @@ func TestHelloFloodIsRateLimited(t *testing.T) {
 	}
 	if issued == 0 {
 		t.Fatal("a HELLO out of step must still lead to a rotation")
+	}
+}
+
+// The fail-closed timer wipes a key while the rotation loop tags with it: under -race this must stay clean, and a wiped key must fail safe
+func TestKeyWipeIsSafeUnderConcurrency(t *testing.T) {
+	k := newKey(1, "id", bytes.Repeat([]byte{1}, 32), "app", bytes.Repeat([]byte{2}, 32))
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 2000; j++ {
+				m := wireMsg{Type: msgSwitch, Epoch: 1}
+				if k.seal(&m, 7) && !k.verify(m, 7) && k.live() {
+					t.Error("a live key rejected its own tag")
+					return
+				}
+				agentproto.Wipe(k.channelKey())
+				agentproto.Wipe(k.appKey())
+				_ = k.fingerprint()
+			}
+		}()
+	}
+	time.Sleep(time.Millisecond)
+	k.wipe()
+	wg.Wait()
+	m := wireMsg{Type: msgSwitch, Epoch: 1}
+	if k.live() || k.seal(&m, 7) || k.verify(m, 7) || len(k.channelKey()) != 0 {
+		t.Fatal("a wiped key still works")
+	}
+}
+
+// After rotations, application messages and a stop, every goroutine both nodes started must be gone
+func TestNodesLeaveNoGoroutines(t *testing.T) {
+	base := runtime.NumGoroutine()
+	b := &boxes{store: map[string][]byte{}}
+	p := startPair(t, b, true, 2*time.Second)
+	waitFor(t, 10*time.Second, "two rotations", func() bool { return fires(p.sr) >= 2 && p.m.isInSync() })
+	msgs, _, stop := p.s.Subscribe()
+	p.m.SendApp(context.Background(), "hello")
+	select {
+	case <-msgs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no application message")
+	}
+	stop()
+	p.stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > base && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > base {
+		buf := make([]byte, 1<<16)
+		t.Fatalf("%d goroutines left behind\n%s", n-base, buf[:runtime.Stack(buf, true)])
 	}
 }

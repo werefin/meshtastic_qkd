@@ -15,9 +15,8 @@ const (
 	mclOnFault    = 4
 )
 
-// Process makes the process non-dumpable (no core file, no ptrace or /proc/PID/mem from same-uid processes), and locks its memory so a key is
-// never paged to swap --> the lock is attempted only with an unlimited RLIMIT_MEMLOCK (the systemd unit sets it), because locking future
-// mappings under a small limit makes later Go allocations fail
+// Process makes the process non-dumpable (no core file, no ptrace from same-uid processes) and locks its memory out of swap,
+// the lock only under an unlimited RLIMIT_MEMLOCK, since locking under a small limit makes later Go allocations fail
 func Process() (locked bool, err error) {
 	syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{Cur: 0, Max: 0})
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prSetDumpable, 0, 0); errno != 0 {

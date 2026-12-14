@@ -18,12 +18,8 @@ import (
 	"meshtastic_qkd/internal/logx"
 )
 
-// The application layer: messages between the two Pis encrypted with AES-256-GCM under the application key, a second fresh QKD key fetched
-// with the channel key at every rotation and held only by the two Pis, never by the radios. They travel on the QKD channel, so each message
-// sits under two independent QKD keys: the radio's AES-256-CTR with the channel key, and GCM with the application key, which also gives what
-// the channel layer lacks, per-message integrity
-//
-//	"QA" ver epoch(4) nonce(12) | GCM ciphertext and tag(16)      additional data: the header and the sender's radio node number
+// Application layer: AES-256-GCM under a second fresh QKD key held only by the two Pis, inside the radio's channel encryption.
+// Message: "QA" ver epoch(4) nonce(12) ciphertext+tag(16); additional data is the header and the sender's radio node number
 
 const (
 	PortApp    = 256

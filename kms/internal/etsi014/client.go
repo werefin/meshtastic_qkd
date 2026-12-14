@@ -1,7 +1,5 @@
-// Package etsi014 fetches fresh keys from a QKD box's KMS over ETSI GS QKD 014, mutual TLS only
-//
-// The master SAE calls enc_keys and gets a new key plus its key_ID; the slave SAE calls dec_keys with that key_ID and gets the same key out of
-// its own box. Paths: {base}/{slave_SAE_ID}/enc_keys and {base}/{master_SAE_ID}/dec_keys, so in both cases the path names the other side
+// Package etsi014 fetches fresh keys from a QKD box's KMS over ETSI GS QKD 014, mutual TLS 1.3 only: the master calls enc_keys,
+// the slave calls dec_keys with the master's key_ID; the URL path always names the other side's SAE
 package etsi014
 
 import (

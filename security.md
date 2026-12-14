@@ -55,6 +55,10 @@ Certificate checks use the Pi's clock, so keep it right; an RTC module helps off
 
 The no-reboot write comes from the firmware source and a simulation of it; each real write is confirmed in the log.
 
+### Memory safety
+
+Go rules out buffer overflows and use-after-free; what is left is data races and leaks, and both are tested. Every test runs under the race detector; key material is reachable only through locked methods, and each component owns its key buffers, so a wipe in one place cannot zero a key another place is still writing. Leak tests check that the agent and the two nodes leave no goroutine behind after work and shutdown. Every parser of outside input, serial frames, radio messages, over-the-air coordination, application messages and the box's answers, is fuzzed in CI.
+
 ### Check it
 
 ```bash

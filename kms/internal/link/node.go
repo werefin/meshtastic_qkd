@@ -1,21 +1,5 @@
-// Package link is the rotation between the two Pis, the ARNIKA pattern carried over the LoRa link itself: the master takes a fresh key from
-// its QKD box (enc_keys) and sends only its key_ID over the air, the slave takes the same key from its own box (dec_keys), both prove they
-// hold it, and both radios switch to it together. The two Pis share no network: the only links are the QKD fiber and the radio
-//
-//	master                                      slave
-//	  enc_keys --> key K, key_ID
-//	  PROPOSE{epoch, key_ID} tag_K    ~~>         dec_keys(key_ID) --> K, check tag
-//	                                  <~~         ACCEPT{epoch, key_ID} tag_K
-//	  SWITCH{epoch, D ms} tag_K       ~~>
-//	  D ms after sending: K into radio            D ms after hearing (minus airtime): K into radio
-//	                                  <~~         SWITCHED tag_K, under K: proof slave-->master
-//	  ACTIVE tag_K, under K           ~~>         proof master-->slave
-//
-// Transport for PROPOSE, ACCEPT, SWITCH, REJECT and HELLO: UDP when the two Pis can reach each other over IP (peer set), otherwise the radio.
-// Over the radio, while the radios share a current key, PROPOSE travels on the QKD channel, encrypted under that key; at first start or after
-// a failure it goes on the control channel. SWITCHED and ACTIVE always go over the air under the new key: they prove the radio link works.
-// Security never rests on the transport: every tag is HMAC under K over the whole message and the sending radio's node number, the key itself
-// never travels, only its key_ID, which ETSI GS QKD 014 treats as public and which is useless without the other box's SAE certificate
+// Package link rotates keys between the two Pis over the LoRa link: PROPOSE, ACCEPT, SWITCH, then SWITCHED and ACTIVE under the new key;
+// only key_IDs travel, every message is HMAC-tagged under the new keys (protocol and security in README.md and security.md)
 package link
 
 import (
@@ -60,28 +44,76 @@ type Options struct {
 	Hop        time.Duration // one message there, for tests; 0 derives it from the radio's preset
 }
 
-// activeKey is one rotation's keys: the channel key for the radios and, with the application layer, the application key for the Pis; mat is
-// what the confirmation tags are keyed with, both keys together, so a tag proves possession of both
+// activeKey is one rotation's channel and application keys; mat, both together, keys the tags. The fail-closed timer may wipe it
+// concurrently, so the material is reachable only through methods holding mu, callers get copies, and a wiped key fails safe
 type activeKey struct {
-	epoch uint32
+	epoch uint32 // epoch, id, appID and at never change after newKey
 	id    string
-	key   []byte
 	appID string
-	app   []byte
-	mat   []byte
 	at    time.Time
+
+	mu  sync.Mutex
+	key []byte
+	app []byte
+	mat []byte
 }
 
+// newKey takes ownership of key and app
 func newKey(epoch uint32, id string, key []byte, appID string, app []byte) *activeKey {
-	mat := append(append([]byte{}, key...), app...)
+	mat := append(append(make([]byte, 0, len(key)+len(app)), key...), app...)
 	return &activeKey{epoch: epoch, id: id, key: key, appID: appID, app: app, mat: mat, at: time.Now()}
 }
 
 func (k *activeKey) wipe() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	agentproto.Wipe(k.key)
 	agentproto.Wipe(k.app)
 	agentproto.Wipe(k.mat)
 	k.key, k.app, k.mat = nil, nil, nil
+}
+
+// live is false once the key has been wiped
+func (k *activeKey) live() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.mat != nil
+}
+
+// seal tags m with both keys; false once wiped
+func (k *activeKey) seal(m *wireMsg, sender uint32) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.mat == nil {
+		return false
+	}
+	m.seal(k.mat, sender)
+	return true
+}
+
+func (k *activeKey) verify(m wireMsg, sender uint32) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.mat != nil && m.verify(k.mat, sender)
+}
+
+// channelKey and appKey are private copies, the caller wipes them
+func (k *activeKey) channelKey() []byte {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]byte(nil), k.key...)
+}
+
+func (k *activeKey) appKey() []byte {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]byte(nil), k.app...)
+}
+
+func (k *activeKey) fingerprint() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return agentproto.Fingerprint(k.key)
 }
 
 type frame struct {
@@ -161,10 +193,12 @@ func (n *Node) Reapply() {
 	n.mu.Lock()
 	cur, parked := n.cur, n.parked
 	n.mu.Unlock()
-	if cur == nil || parked || cur.key == nil {
+	if cur == nil || parked || !cur.live() {
 		return
 	}
-	if err := n.radio.Apply(ctx, cur.key, cur.id); err != nil {
+	key := cur.channelKey()
+	defer agentproto.Wipe(key)
+	if err := n.radio.Apply(ctx, key, cur.id); err != nil {
 		n.log.Warn(logx.TagPSK, "handing key_ID %s to the restarted radio agent: %v", cur.id, err)
 	}
 }
@@ -374,7 +408,7 @@ func (n *Node) helloOutOfStep(f frame) bool {
 	n.mu.Lock()
 	cur, parked := n.cur, n.parked
 	n.mu.Unlock()
-	if cur != nil && !parked && cur.mat != nil && f.msg.KeyID == cur.id && f.msg.verify(cur.mat, f.from) {
+	if cur != nil && !parked && f.msg.KeyID == cur.id && cur.verify(f.msg, f.from) {
 		return false
 	}
 	n.log.Info(logx.TagRot, "slave %s holds key_ID %q, this side %q: rotating now", nodeName(f.from), f.msg.KeyID, n.currentID())
@@ -430,7 +464,7 @@ func (n *Node) rotate(ctx context.Context) error {
 		epoch, k.ID, len(key)*8, agentproto.Fingerprint(key), appNote(appID, appKey), via)
 
 	propose := wireMsg{Type: msgPropose, Epoch: epoch, KeyID: k.ID, AppKeyID: appID}
-	propose.seal(nk.mat, self)
+	nk.seal(&propose, self)
 	var accept frame
 	accepted := false
 	for attempt := 1; attempt <= 4 && !accepted; attempt++ {
@@ -446,7 +480,7 @@ func (n *Node) rotate(ctx context.Context) error {
 				break
 			}
 			switch {
-			case f.msg.Type == msgAccept && f.msg.Epoch == epoch && f.msg.KeyID == k.ID && f.msg.AppKeyID == appID && f.msg.verify(nk.mat, f.from):
+			case f.msg.Type == msgAccept && f.msg.Epoch == epoch && f.msg.KeyID == k.ID && f.msg.AppKeyID == appID && nk.verify(f.msg, f.from):
 				accept, accepted = f, true
 			case f.msg.Type == msgAccept && f.msg.Epoch == epoch:
 				n.log.Error(logx.TagErr, "ACCEPT from %s fails the key confirmation: different key for this key_ID, or forged; ignored", nodeName(f.from))
@@ -476,7 +510,7 @@ func (n *Node) rotate(ctx context.Context) error {
 	// the slave has the key staged when it ACCEPTs, so SWITCH only has to arrive: one path plus a margin
 	delay := n.path() + 300*time.Millisecond
 	sw := wireMsg{Type: msgSwitch, Epoch: epoch, Delay: uint16(delay.Milliseconds())}
-	sw.seal(nk.mat, self)
+	nk.seal(&sw, self)
 	n.send(ctx, accept.slot, sw)
 	if !sleepUntil(time.Now().Add(delay), ctx.Done()) {
 		return ctx.Err()
@@ -498,11 +532,11 @@ func (n *Node) rotate(ctx context.Context) error {
 			if !ok {
 				break
 			}
-			confirmed = f.msg.Type == msgSwitched && f.msg.Epoch == epoch && f.slot == agentproto.SlotQKD && f.msg.verify(nk.mat, f.from)
+			confirmed = f.msg.Type == msgSwitched && f.msg.Epoch == epoch && f.slot == agentproto.SlotQKD && nk.verify(f.msg, f.from)
 		}
 		if !confirmed && attempt < 4 {
 			again := wireMsg{Type: msgSwitch, Epoch: epoch}
-			again.seal(nk.mat, self)
+			nk.seal(&again, self)
 			n.send(ctx, n.ctlSlot(), again) // the slave may still be on the old key, repeat where it can hear
 			n.log.Warn(logx.TagAir, "epoch %d: no SWITCHED over the air under the new key yet, repeating SWITCH via %s", epoch, n.ctlSlot())
 		}
@@ -513,7 +547,7 @@ func (n *Node) rotate(ctx context.Context) error {
 	n.setInSync(true)
 	if n.opt.Confirm {
 		act := wireMsg{Type: msgActive, Epoch: epoch}
-		act.seal(nk.mat, self)
+		nk.seal(&act, self)
 		n.send(ctx, agentproto.SlotQKD, act)
 	}
 	n.ok(true)
@@ -596,7 +630,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 			}
 		}
 		nk := newKey(m.Epoch, m.KeyID, k.Bytes, m.AppKeyID, appKey)
-		if !m.verify(nk.mat, f.from) {
+		if !nk.verify(m, f.from) {
 			n.lastBad = time.Now()
 			nk.wipe()
 			n.log.Error(logx.TagErr, "epoch %d: PROPOSE from %s fails the key confirmation for key_ID %s: different key, or forged; key discarded",
@@ -615,7 +649,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		n.next = nk
 		n.nextUntil = time.Now().Add(20*n.hop() + 30*time.Second)
 		acc := wireMsg{Type: msgAccept, Epoch: m.Epoch, KeyID: m.KeyID, AppKeyID: m.AppKeyID}
-		acc.seal(nk.mat, self)
+		nk.seal(&acc, self)
 		n.accept = acc.encode()
 		n.sendRaw(ctx, f.slot, n.accept, "ACCEPT")
 		n.log.Info(logx.TagKey, "epoch %d: dec_keys gave key_ID %s (%d bits, check value %s)%s, master %s holds the same",
@@ -625,11 +659,11 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		n.mu.Lock()
 		cur := n.cur
 		n.mu.Unlock()
-		if cur != nil && cur.mat != nil && m.Epoch == cur.epoch && m.verify(cur.mat, f.from) {
+		if cur != nil && m.Epoch == cur.epoch && cur.verify(m, f.from) {
 			n.switched(ctx, cur) // already switched, our SWITCHED was lost
 			return
 		}
-		if n.next == nil || m.Epoch != n.next.epoch || !m.verify(n.next.mat, f.from) {
+		if n.next == nil || m.Epoch != n.next.epoch || !n.next.verify(m, f.from) {
 			return
 		}
 		// the master switches Delay after sending; over the radio we heard it one airtime later
@@ -660,7 +694,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		n.mu.Lock()
 		cur := n.cur
 		n.mu.Unlock()
-		if cur != nil && cur.mat != nil && m.Epoch == cur.epoch && f.slot == agentproto.SlotQKD && m.verify(cur.mat, f.from) {
+		if cur != nil && m.Epoch == cur.epoch && f.slot == agentproto.SlotQKD && cur.verify(m, f.from) {
 			n.ok(true)
 			n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios, the master answered over the air under the new key", cur.epoch, cur.id)
 		}
@@ -668,11 +702,13 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 }
 
 func (n *Node) switched(ctx context.Context, cur *activeKey) {
-	if cur == nil || cur.mat == nil {
+	if cur == nil {
 		return
 	}
 	s := wireMsg{Type: msgSwitched, Epoch: cur.epoch}
-	s.seal(cur.mat, n.self())
+	if !cur.seal(&s, n.self()) {
+		return
+	}
 	n.send(ctx, agentproto.SlotQKD, s)
 }
 
@@ -686,9 +722,11 @@ func (n *Node) hello(ctx context.Context) {
 	cur, parked := n.cur, n.parked
 	n.mu.Unlock()
 	h := wireMsg{Type: msgHello}
-	if cur != nil && !parked && cur.mat != nil {
+	if cur != nil && !parked && cur.live() {
 		h.Epoch, h.KeyID = cur.epoch, cur.id
-		h.seal(cur.mat, n.self())
+		if !cur.seal(&h, n.self()) {
+			h.Epoch, h.KeyID = 0, ""
+		}
 	}
 	n.send(ctx, n.ctlSlot(), h)
 }
@@ -753,7 +791,9 @@ func (n *Node) checkAge(ctx context.Context) {
 }
 
 func (n *Node) activate(k *activeKey) {
-	n.installApp(k.epoch, k.appID, k.app)
+	app := k.appKey()
+	n.installApp(k.epoch, k.appID, app)
+	agentproto.Wipe(app)
 	n.mu.Lock()
 	if n.cur != nil {
 		n.cur.wipe()
@@ -764,7 +804,7 @@ func (n *Node) activate(k *activeKey) {
 	if k.epoch > n.epoch {
 		n.epoch = k.epoch
 	}
-	n.status.Epoch, n.status.KeyID, n.status.KeyFP, n.status.AppKeyID = k.epoch, k.id, agentproto.Fingerprint(k.key), k.appID
+	n.status.Epoch, n.status.KeyID, n.status.KeyFP, n.status.AppKeyID = k.epoch, k.id, k.fingerprint(), k.appID
 	at := n.cur.at
 	n.status.ActivatedAt = &at
 	n.status.Parked = false

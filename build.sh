@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Build the two Pi binaries, static, for the Raspberry Pi Zero 2 W, plus mockkms for the bench; nothing to install on the Pi but these files
-#   ./build.sh            arm64, for 64-bit Raspberry Pi OS (recommended)
-#   ./build.sh armv6      32-bit Raspberry Pi OS
-#   ./build.sh amd64      a PC, e.g. to run mockkms
-# Copy dist/<arch>/ to each Pi and check SHA256SUMS there before running anything
+# Builds the Pi binaries and mockkms, static, into dist/<arch>: ./build.sh [arm64|armv6|amd64], arm64 by default
+# SKIP_TESTS=1 skips vet and tests (CI runs them once before building every arch)
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,8 +14,10 @@ case "$arch" in
     *) echo "unknown arch $arch: arm64, armv6 or amd64" >&2; exit 1 ;;
 esac
 
-go vet ./...
-GOOS= GOARCH= GOARM= go test -count=1 ./...
+if [ -z "${SKIP_TESTS:-}" ]; then
+    GOOS= GOARCH= GOARM= go vet ./...
+    GOOS= GOARCH= GOARM= go test -count=1 ./...
+fi
 
 out="dist/$arch"
 rm -rf "$out" && mkdir -p "$out"

@@ -1,6 +1,5 @@
-// Package pb is the protobuf wire format, only as much as the Meshtastic serial API needs, with no code generation and no dependencies
-//
-// Unknown fields parse like any other and re-encode byte for byte, which is what lets a channel be rewritten with only its PSK changed
+// Package pb is the protobuf wire format, as much as the Meshtastic serial API needs; unknown fields re-encode byte for byte,
+// which is what lets a channel be rewritten with only its PSK changed
 package pb
 
 import (

@@ -307,3 +307,41 @@ func TestControlChannelRAMOnlyAndRx(t *testing.T) {
 		t.Fatal("control channel not restored in RAM after reboot")
 	}
 }
+
+// qkdradio wipes every command's key right after Handle returns; the agent must keep its own copy, or a radio reboot would bring back an
+// all-zero key, a key everyone knows
+func TestAgentOwnsItsKeys(t *testing.T) {
+	fw := radiotest.New(0x1234, map[int32][]byte{0: radiotest.Channel(0, radio.RolePrimary, key(0xAA), "qkd")})
+	a, ev := start(t, fw, StorageRAM)
+	ev.wait(t, agentproto.EvConnected, 1)
+	ctx := context.Background()
+
+	k := key(0x5A)
+	if r := a.Handle(ctx, agentproto.Command{Cmd: agentproto.CmdPrepare, ID: 1, Key: k, KeyID: "id"}); !r.OK {
+		t.Fatal(r.Err)
+	}
+	agentproto.Wipe(k) // what qkdradio's main does after every command
+	if r := a.Handle(ctx, agentproto.Command{Cmd: agentproto.CmdGo, ID: 2}); !r.OK {
+		t.Fatal(r.Err)
+	}
+	if !bytes.Equal(radiotest.PSK(fw.RAM(0)), key(0x5A)) {
+		t.Fatal("radio did not get the key")
+	}
+
+	fw.Reboot()
+	ev.wait(t, agentproto.EvRestored, 1)
+	if got := radiotest.PSK(fw.RAM(0)); !bytes.Equal(got, key(0x5A)) {
+		t.Fatalf("after a reboot the radio got %x, not the held key", got)
+	}
+
+	ap := key(0x3C)
+	if r := a.Handle(ctx, agentproto.Command{Cmd: agentproto.CmdApply, ID: 3, Key: ap, KeyID: "id2"}); !r.OK {
+		t.Fatal(r.Err)
+	}
+	agentproto.Wipe(ap)
+	fw.Reboot()
+	ev.wait(t, agentproto.EvRestored, 2)
+	if got := radiotest.PSK(fw.RAM(0)); !bytes.Equal(got, key(0x3C)) {
+		t.Fatalf("after apply and a reboot the radio got %x", got)
+	}
+}

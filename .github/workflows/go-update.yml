@@ -1,0 +1,53 @@
+name: go-update
+
+# Weekly: if a newer stable Go exists, bump go.mod, run vet and the race tests, and open a pull request
+# Needs Settings, Actions, General: "Allow GitHub Actions to create and approve pull requests"
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Newest stable Go
+        id: v
+        run: |
+          latest=$(curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r '[.[] | select(.stable)][0].version' | sed 's/^go//')
+          [[ "$latest" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "unexpected version: $latest"; exit 1; }
+          current=$(sed -n 's/^go //p' go.mod)
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+      - if: steps.v.outputs.latest != steps.v.outputs.current
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.v.outputs.latest }}
+          cache: false
+      - if: steps.v.outputs.latest != steps.v.outputs.current
+        name: Bump, test, open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.v.outputs.latest }}
+        run: |
+          branch="go-$LATEST"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo "pull request for Go $LATEST already open"; exit 0; fi
+          go mod edit -go="$LATEST"
+          go mod tidy
+          go vet ./...
+          go test -race -count=1 ./...
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Go $LATEST"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "Go $LATEST" --body "Newest stable Go release. Vet and the race tests pass with it."

@@ -15,13 +15,8 @@ import (
 	"time"
 )
 
-// PKI is the mock's own little certificate authority: it signs both KMEs' server certificates and both SAEs' client certificates, CN = SAE ID,
-// the way a QKD deployment's CA does. Files:
-//
-//	ca.crt ca.key                       the mock CA (ca.key stays here)
-//	kme-a.crt kme-a.key kme-b.crt ...   the two KMEs' server identities
-//	sae-a/client.crt client.key ca.crt  what Pi A imports: qkdkms setup -certs sae-a/client.crt,sae-a/client.key,sae-a/ca.crt
-//	sae-b/...                           the same for Pi B
+// PKI is the mock's CA: it signs both KMEs' server certificates and both SAEs' client certificates (CN = SAE ID);
+// sae-a/ and sae-b/ hold what each Pi imports with qkdkms setup -certs
 type PKI struct {
 	Dir string
 }
