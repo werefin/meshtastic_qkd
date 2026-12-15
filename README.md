@@ -1,7 +1,5 @@
 ## Meshtastic QKD
 
-<img src="kms/internal/webui/static/eu-cofunded.png" alt="Co-funded by the European Union" height="56">
-
 Fresh keys from two QKD boxes go straight into two LoRa radios every 2 minutes by default. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
 
 ### Setup per building
