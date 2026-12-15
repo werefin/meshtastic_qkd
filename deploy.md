@@ -82,6 +82,17 @@ After each rotation the log shows that the radio did not reboot:
 
 Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl stop qkdkms`.
 
+### Rotation interval
+
+By default a fresh key goes into the radios every 2 minutes. Choose another interval at setup with `-interval 5m`, or change it later on both Pis:
+
+```bash
+sudo qkdkms interval        # every 2m0s, radios parked after 6m0s without a rotation
+sudo qkdkms interval 5m     # rewrites the config, keeps the old one as config.json.bak, restarts the service
+```
+
+Give both Pis the same interval. Each parks its radio on a random key after three of its own intervals without a rotation, so a slave set much shorter than its master goes dark between rotations. 2 minutes is the shortest allowed over the radio, where a rotation costs a few seconds of airtime and EU 868 MHz allows 10%; with `peer` the minimum is 30 seconds.
+
 ### Config
 
 `/etc/qkdkms/config.json`, written by setup:
@@ -89,7 +100,7 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 | field | default | |
 |---|---|---|
 | `role` | | `master` or `slave` |
-| `interval` | `10m` | minimum 2m |
+| `interval` | `2m` | minimum 2m, or 30s with `peer` |
 | `kms.protocol` | `etsi014` | `skip` for a box that delivers keys over SKIP; setup takes `-protocol skip` |
 | `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box (ETSI 014 base URL, or the SKIP address `https://<box>`) and the two IDs (SAE IDs, or SKIP system IDs) |
 | `kms.require_pq_tls` | `false` | refuse a session with the box that lacks the post-quantum key exchange |

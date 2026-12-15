@@ -81,7 +81,7 @@ func Default(role string) *Config {
 	t := true
 	return &Config{
 		Role:       role,
-		Interval:   Duration{10 * time.Minute},
+		Interval:   Duration{2 * time.Minute},
 		CertsDir:   "/etc/qkdkms/certs",
 		StateDir:   "/var/lib/qkdkms",
 		StatusFile: "/run/qkdkms/status.json",

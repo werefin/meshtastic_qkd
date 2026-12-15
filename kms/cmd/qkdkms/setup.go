@@ -33,7 +33,7 @@ func cmdSetup(args []string) {
 	keyport := fs.String("keyport", "", "interface cabled to the box's key port, e.g. eth0; enables the firewall on it")
 	ip := fs.String("ip", "", "static address on the key port, e.g. 192.168.10.20/24 (default: DHCP)")
 	firewall := fs.Bool("firewall", true, "with -keyport: the key port talks to the box and nothing else")
-	interval := fs.Duration("interval", 10*time.Minute, "how often a fresh key goes into the radio")
+	interval := fs.Duration("interval", 2*time.Minute, "how often a fresh key goes into the radio")
 	channel := fs.Int("channel", 0, "radio channel slot carrying the QKD key (0 = primary)")
 	control := fs.Int("control-channel", 1, "radio channel slot the two Pis coordinate on")
 	device := fs.String("device", "auto", "radio serial device, auto finds the one attached")

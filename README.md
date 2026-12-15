@@ -1,6 +1,6 @@
 ## Meshtastic QKD
 
-Fresh keys from two QKD boxes go straight into two LoRa radios every few minutes. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
+Fresh keys from two QKD boxes go straight into two LoRa radios every 2 minutes by default. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
 
 ### Setup per building
 
@@ -44,6 +44,7 @@ Only key_IDs travel, never keys. From the second rotation on, PROPOSE travels en
 sudo ./qkdkms setup ...                 # once per Pi, see deploy.md
 sudo qkdkms check                       # is everything working
 sudo qkdkms status                      # current key, last rotation, the other Pi
+sudo qkdkms interval 5m                 # rotate every 5 minutes instead of 2, same on both Pis
 sudo qkdkms send "hello"                # application message to the other Pi
 sudo qkdkms listen                      # messages from the other Pi
 go test -race ./...

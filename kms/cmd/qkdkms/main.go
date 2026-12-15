@@ -41,6 +41,8 @@ func main() {
 		os.Exit(cmdCheck(args))
 	case "status":
 		cmdStatus(args)
+	case "interval":
+		cmdInterval(args)
 	case "send":
 		cmdSend(args)
 	case "listen":
@@ -60,6 +62,7 @@ func usage() {
   setup    everything, once per Pi (run with -h for its flags)
   check    verify certificates, QKD box, radio and host
   status   what the running service is doing
+  interval [2m]     show or change how often a fresh key goes into the radio, same on both Pis
   send     "text"   application message to the other Pi, AES-256-GCM under the application QKD key
   listen            application messages from the other Pi, as they arrive
   certs    request | import | trust-kms | show
