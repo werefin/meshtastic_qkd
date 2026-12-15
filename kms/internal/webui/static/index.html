@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Meshtastic QKD</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><img src="/logo.svg" alt="" width="34" height="34"><b>Meshtastic QKD</b><span class="muted mono" id="host"></span></div>
+  <div class="svc" id="svc" hidden><span class="dot" id="svc-dot"></span><span id="svc-label"></span><button id="logout">Sign out</button></div>
+</header>
+<main>
+<form id="signin-form" class="box signin" hidden>
+  <img src="/logo.svg" alt="" width="64" height="64">
+  <p class="muted" id="signin-hint"></p>
+  <label id="code-row" hidden>One-time code<input id="si-code" class="mono" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false"></label>
+  <label>Password<input id="si-pass" type="password" autocomplete="current-password" required></label>
+  <label id="repeat-row" hidden>Repeat<input id="si-pass2" type="password" autocomplete="new-password"></label>
+  <button class="primary" type="submit">Sign in</button>
+  <p class="msg bad" id="si-err" hidden></p>
+</form>
+
+<div id="app" hidden>
+
+<section class="box hero">
+  <div><h2 class="head"><span class="dot big" id="st-dot"></span><span id="st-head">Loading</span></h2><p class="muted" id="st-detail"></p></div>
+  <div class="countdown"><span class="muted" id="cd-label">Next key</span><b class="mono" id="cd-value">-</b></div>
+  <div class="bar"><div id="cd-bar"></div></div>
+</section>
+<div class="cols two">
+  <section class="box"><h3>Rotation</h3><dl id="ir-rot"></dl></section>
+  <section class="box"><h3>Other Pi</h3><dl id="ir-peer"></dl></section>
+  <section class="box"><h3>QKD box</h3><dl id="ir-box"></dl></section>
+  <section class="box"><h3>Radio</h3><dl id="ir-radio"></dl><div id="radio-notes"></div></section>
+</div>
+
+<section class="box">
+  <h3>Messages</h3>
+  <ol id="chat-list"><li class="empty muted">None yet</li></ol>
+  <form id="chat-form" class="row">
+    <select id="chat-layer" class="narrow"><option value="app">Pis only</option><option value="channel">Channel, phones too</option></select>
+    <input id="chat-text" maxlength="180" placeholder="Message" autocomplete="off">
+    <button class="primary" type="submit">Send</button>
+  </form>
+  <p class="msg bad" id="chat-err" hidden></p>
+</section>
+
+<details class="box" id="setup-box">
+  <summary>Setup</summary>
+  <form id="setup-form">
+    <div class="choice">
+      <label><input type="radio" name="role" value="master"><span><b>Master</b></span></label>
+      <label><input type="radio" name="role" value="slave"><span><b>Slave</b></span></label>
+    </div>
+    <div class="grid">
+      <label>Protocol<select id="f-protocol"><option value="etsi014">ETSI GS QKD 014</option><option value="skip">SKIP</option></select></label>
+      <label class="wide">QKD box<input id="f-kms" class="mono" placeholder="https://192.168.10.1/api/v1/keys" spellcheck="false"></label>
+      <label>Local SAE ID<input id="f-local" class="mono" spellcheck="false"></label>
+      <label>Remote SAE ID<input id="f-remote" class="mono" spellcheck="false"></label>
+      <label>Keys port<select id="f-keysport"><option value="">none</option></select></label>
+      <label>Address<input id="f-ip" class="mono" placeholder="DHCP" spellcheck="false"></label>
+      <div class="field wide"><span class="lbl">Certificates</span><span class="file"><input id="f-files" type="file" multiple accept=".p12,.pfx,.pem,.crt,.cer,.key,.der" hidden><span class="file-name none" id="f-files-name"></span><button type="button" class="file-btn">Choose</button></span></div>
+      <label id="f-p12-row" hidden>Password<input id="f-p12" type="password" autocomplete="off"></label>
+      <label class="check"><input id="f-firewall" type="checkbox" checked>Firewall</label>
+    </div>
+    <details>
+      <summary>Advanced</summary>
+      <div class="grid">
+        <label>Interval<input id="f-interval" class="mono" placeholder="2m" spellcheck="false"></label>
+        <label>Park after<input id="f-maxage" class="mono" placeholder="3 x interval" spellcheck="false"></label>
+        <label>Radio<select id="f-device"><option value="auto">auto</option></select></label>
+        <label>QKD slot<input id="f-channel" type="number" min="0" max="7"></label>
+        <label>Control slot<input id="f-control" type="number" min="0" max="7"></label>
+        <label>Hop limit<input id="f-hops" type="number" min="0" max="7"></label>
+        <label>UDP peer<input id="f-peer" class="mono" placeholder="none" spellcheck="false"></label>
+        <label>Pairing secret<select id="f-pairing"><option value="none">none</option><option value="keep">keep</option><option value="new">new</option><option value="set">paste</option></select></label>
+        <label id="f-secret-row" hidden>Secret, hex<input id="f-secret" class="mono" type="password" autocomplete="off" spellcheck="false"></label>
+        <label class="check"><input id="f-pq" type="checkbox">Post-quantum TLS only</label>
+        <label class="check"><input id="f-app" type="checkbox" checked>Messages</label>
+      </div>
+    </details>
+    <button class="primary" type="submit" id="setup-go">Apply</button>
+    <p class="msg bad" id="setup-err" hidden></p>
+  </form>
+  <pre class="out" id="setup-out" hidden></pre>
+</details>
+
+<details class="box" id="certs-box">
+  <summary>Certificates</summary>
+  <div class="cols two">
+    <div><h3>Installed</h3><dl id="ir-certs"></dl><div id="cert-notes"></div></div>
+    <div>
+      <h3>QKD box</h3>
+      <button id="trust-fetch">Read certificate</button>
+      <div id="chain"></div>
+    </div>
+    <form id="import-form">
+      <h3>Import files</h3>
+      <div class="field"><span class="file"><input id="imp-files" type="file" multiple accept=".p12,.pfx,.pem,.crt,.cer,.key,.der" hidden><span class="file-name none" id="imp-files-name">No files</span><button type="button" class="file-btn">Choose</button></span></div>
+      <label id="imp-pass-row" hidden>Password<input id="imp-pass" type="password" autocomplete="off"></label>
+      <button type="submit">Import</button>
+    </form>
+    <div>
+      <h3>Certificate request</h3>
+      <button id="csr-go" title="EC P-256 key made on this Pi, it never leaves it">Create key and request</button>
+      <textarea id="csr-text" class="mono" readonly hidden></textarea>
+      <button id="csr-save" hidden>Download request</button>
+    </div>
+  </div>
+  <pre class="out" id="certs-out" hidden></pre>
+</details>
+
+<details class="box" id="tools-box">
+  <summary>Service and radio</summary>
+  <div class="cols two">
+    <div>
+      <h3>Service</h3>
+      <div class="row"><button data-svc="start">Start</button><button data-svc="restart">Restart</button><button class="bad" data-svc="stop">Stop</button><button id="check-go">Check</button></div>
+    </div>
+    <form id="interval-form">
+      <h3>Interval</h3>
+      <div class="row"><input id="interval-val" class="mono" placeholder="2m" spellcheck="false"><button type="submit">Apply</button></div>
+    </form>
+    <div>
+      <h3>Radio</h3>
+      <div class="row"><select id="radio-dev"><option value="auto">auto</option></select><button id="radio-read">Read</button></div>
+      <dl id="ir-radioinfo"></dl>
+    </div>
+    <div>
+      <h3>Scrub radio</h3>
+      <div class="row"><input id="scrub-confirm" class="mono" placeholder="type SCRUB" autocomplete="off"><button class="bad" id="scrub-go">Scrub</button></div>
+    </div>
+  </div>
+  <pre class="out" id="tools-out" hidden></pre>
+</details>
+
+<details class="box" id="logs-box">
+  <summary>Log</summary>
+  <div class="row"><button id="logs-pause">Pause</button><button id="logs-clear">Clear</button></div>
+  <pre class="out tall" id="logs-out"></pre>
+</details>
+
+<details class="box" id="account-box">
+  <summary>Password</summary>
+  <form id="pw-form" class="grid">
+    <label>Current<input id="pw-old" type="password" autocomplete="current-password" required></label>
+    <label>New<input id="pw-new" type="password" autocomplete="new-password" placeholder="10+ characters" required></label>
+    <label>Repeat<input id="pw-new2" type="password" autocomplete="new-password" required></label>
+    <div><button type="submit">Change</button><p class="msg" id="pw-msg" hidden></p></div>
+  </form>
+</details>
+
+</div>
+</main>
+<div class="eu"><img src="/eu-cofunded.png" alt="Co-funded by the European Union"></div>
+
+</body>
+</html>

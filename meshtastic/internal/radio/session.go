@@ -34,7 +34,7 @@ type Info struct {
 
 func (i Info) NodeID() string { return fmt.Sprintf("!%08x", i.NodeNum) }
 
-// Packet is a decoded packet on PortQKD or PortApp
+// Packet is a decoded packet on PortQKD, PortApp or PortText
 type Packet struct {
 	From    uint32
 	Channel uint32
@@ -382,7 +382,7 @@ func (s *Session) dispatch(m fromRadio) {
 				return
 			}
 		}
-		if p.port == PortQKD || p.port == PortApp {
+		if p.port == PortQKD || p.port == PortApp || p.port == PortText {
 			select {
 			case s.packets <- Packet{From: p.from, Channel: p.channel, Port: uint32(p.port), Payload: p.payload}:
 			default:

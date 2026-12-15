@@ -71,23 +71,15 @@ func writeFile(path string, data []byte, mode os.FileMode, o Owner) error {
 	return os.Rename(tmp, path)
 }
 
-// Request makes a new private key on this Pi and a certificate signing request for the QKD box's CA, CN = the local SAE ID
-func Request(dir, cn, algo string, force bool, o Owner) ([]byte, error) {
+// Request makes a new EC P-256 private key on this Pi and a certificate signing request for the box's CA, CN = the local SAE ID;
+// RSA is never made here
+func Request(dir, cn string, force bool, o Owner) ([]byte, error) {
 	keyPath := filepath.Join(dir, ClientKey)
 	if _, err := os.Stat(keyPath); err == nil && !force {
 		return nil, fmt.Errorf("%s exists, a certificate may already be issued for it; pass -force to replace it", keyPath)
 	}
 
-	var signer crypto.Signer
-	var err error
-	switch algo {
-	case "ec", "ecdsa", "p256":
-		signer, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	case "rsa", "":
-		signer, err = rsa.GenerateKey(rand.Reader, 3072)
-	default:
-		return nil, fmt.Errorf("unknown key algorithm %q, use rsa or ec", algo)
-	}
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +173,9 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 	}
 
 	r := describe(leaf)
+	if _, ok := key.Public().(*rsa.PublicKey); ok {
+		r.Warnings = append(r.Warnings, "RSA key: ask the box for an EC (P-256) certificate, or make the key here with qkdkms certs request")
+	}
 	if leaf.Subject.CommonName != localSAE && localSAE != "" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("certificate CN %q differs from local SAE ID %q, some KMSes identify the SAE by CN", leaf.Subject.CommonName, localSAE))
 	}

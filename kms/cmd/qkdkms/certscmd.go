@@ -24,26 +24,26 @@ import (
 func cmdCerts(args []string) {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, `usage: qkdkms certs <command>
-  request   [-algo rsa|ec] [-force]       new private key on this Pi and a CSR for the box's CA, CN = local SAE ID
+  request   [-force]                       new EC P-256 private key on this Pi and a CSR for the box's CA, CN = local SAE ID
   import    [-p12-pass-file F] FILE...     install the signed certificate (and CA, key, or a .p12 bundle)
-  trust-kms [-yes]                         fetch the box's server certificate, show its fingerprint, trust it
+  trust-kms [-yes] [-expect SHA256]        fetch the box's server certificate, show its fingerprint, trust it
   show                                     what is installed
 `)
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("certs", flag.ExitOnError)
 	path := fs.String("config", defaultConfig, "config file")
-	algo := fs.String("algo", "rsa", "rsa (3072 bit) or ec (P-256)")
 	force := fs.Bool("force", false, "replace an existing private key")
 	passFile := fs.String("p12-pass-file", "", "file holding the PKCS#12 password; without it you are asked")
 	yes := fs.Bool("yes", false, "trust-kms: do not ask, the fingerprint is still printed")
+	expect := fs.String("expect", "", "trust-kms: trust only a CA with this SHA-256 fingerprint, the one you compared on the box")
 	fs.Parse(args[1:])
 	c := load(*path)
 	o := owner()
 
 	switch args[0] {
 	case "request":
-		csr, err := certs.Request(c.CertsDir, c.KMS.LocalSAE, *algo, *force, o)
+		csr, err := certs.Request(c.CertsDir, c.KMS.LocalSAE, *force, o)
 		if err != nil {
 			die("%v", err)
 		}
@@ -55,7 +55,7 @@ func cmdCerts(args []string) {
 			die("%v", err)
 		}
 	case "trust-kms":
-		if err := trustKMS(c, *path, *yes, o); err != nil {
+		if err := trustKMS(c, *path, *yes, *expect, o); err != nil {
 			die("%v", err)
 		}
 	case "show":
@@ -118,27 +118,32 @@ func importCerts(c *config.Config, files []string, passFile string, o certs.Owne
 	return nil
 }
 
-// trustKMS shows the certificates the box presents and, once the operator agrees, trusts the top of the chain; the name check is relaxed
-// only when the certificate cannot match the address in kms.url, the chain itself is always verified
-func trustKMS(c *config.Config, cfgPath string, yes bool, o certs.Owner) error {
+// trustKMS shows the box's chain and, once the operator agrees or it matches expect, trusts its top; the name check is relaxed only
+// when the certificate cannot match the address in kms.url, the chain itself is always verified
+func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs.Owner) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	chain, err := certs.FetchServerChain(ctx, c.KMS.URL, c.CertsDir)
 	if err != nil {
-		return fmt.Errorf("%w (is the Pi on the box's key port?)", err)
+		return fmt.Errorf("%w (is the Pi on the box's keys port?)", err)
 	}
 	fmt.Printf("%s presents:\n", c.KMS.URL)
 	for i, cert := range chain {
 		fmt.Printf("  [%d] %s\n      issued by %s, valid until %s\n      SHA-256 %s\n", i, cert.Subject, cert.Issuer, cert.NotAfter.Format(time.DateOnly), certs.Fingerprint(cert))
 	}
 	anchor := chain[len(chain)-1]
+	if expect != "" && normFP(expect) != normFP(certs.Fingerprint(anchor)) {
+		return fmt.Errorf("the box now presents a CA with SHA-256 %s, not the %s you approved: nothing trusted", certs.Fingerprint(anchor), expect)
+	}
 	fmt.Printf("\nTrust [%d] as the box's CA? Compare its SHA-256 with the one shown on the box first. ", len(chain)-1)
-	if !yes {
+	if !yes && expect == "" {
 		fmt.Print("[y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if strings.ToLower(strings.TrimSpace(line)) != "y" {
 			return errors.New("not trusted")
 		}
+	} else if expect != "" {
+		fmt.Println("(matches the fingerprint approved)")
 	} else {
 		fmt.Println("(-yes)")
 	}
@@ -168,6 +173,11 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, o certs.Owner) error {
 	}
 	fmt.Println("box trusted")
 	return nil
+}
+
+// normFP compares fingerprints however they were copied: case, colons and spaces do not matter
+func normFP(s string) string {
+	return strings.ToLower(strings.NewReplacer(":", "", " ", "", "-", "").Replace(strings.TrimSpace(s)))
 }
 
 func showCerts(c *config.Config) {

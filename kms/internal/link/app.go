@@ -22,20 +22,26 @@ import (
 // Message: "QA" ver epoch(4) nonce(12) ciphertext+tag(16); additional data is the header and the sender's radio node number
 
 const (
-	PortApp    = 256
-	appMagic   = "QA"
-	appHeader  = 2 + 1 + 4 + 12
-	MaxAppText = 180 // a LoRa packet carries about 230 bytes of payload, minus Meshtastic's wrapper and this header
-	appGrace   = 90 * time.Second
+	PortApp        = 256
+	PortText       = 1   // plain channel text, what phones with the Meshtastic app send and read
+	MaxChannelText = 200 // the Meshtastic app's own limit
+	LayerApp       = "app"
+	LayerChannel   = "channel"
+	appMagic       = "QA"
+	appHeader      = 2 + 1 + 4 + 12
+	MaxAppText     = 180 // a LoRa packet carries about 230 bytes of payload, minus Meshtastic's wrapper and this header
+	appGrace       = 90 * time.Second
 )
 
-// AppMessage is a decrypted application message, delivered to local listeners only, never logged or stored
+// AppMessage is a message for local listeners only, never logged or stored; Layer app is under the second QKD key and
+// tamper-checked, Layer channel is plain channel text under the QKD channel key alone, as phones send it
 type AppMessage struct {
 	From  string    `json:"from"`
 	Epoch uint32    `json:"epoch"`
-	KeyID string    `json:"app_key_id"`
+	KeyID string    `json:"app_key_id,omitempty"`
 	Text  string    `json:"text"`
 	At    time.Time `json:"at"`
+	Layer string    `json:"layer"`
 }
 
 type appKey struct {
@@ -174,8 +180,15 @@ func (n *Node) appInbound(ev agentproto.Event) {
 	if len(k.seen) < 4096 {
 		k.seen[nonce] = true
 	}
-	m := AppMessage{From: nodeName(ev.From), Epoch: epoch, KeyID: k.id, Text: string(text), At: time.Now()}
+	m := AppMessage{From: nodeName(ev.From), Epoch: epoch, KeyID: k.id, Text: string(text), At: time.Now(), Layer: LayerApp}
 	a.got++
+	a.deliverLocked(m)
+	a.mu.Unlock()
+	n.log.Info(logx.TagRecv, "application message from %s, %d bytes, AES-256-GCM tag verified under app key_ID %s (epoch %d)", m.From, len(text), k.id, epoch)
+}
+
+// deliverLocked keeps the message among the last few and hands it to every listener; a.mu is held
+func (a *appState) deliverLocked(m AppMessage) {
 	a.recent = append(a.recent, m)
 	if len(a.recent) > 20 {
 		a.recent = a.recent[len(a.recent)-20:]
@@ -186,8 +199,43 @@ func (n *Node) appInbound(ev agentproto.Event) {
 		default:
 		}
 	}
-	a.mu.Unlock()
-	n.log.Info(logx.TagRecv, "application message from %s, %d bytes, AES-256-GCM tag verified under app key_ID %s (epoch %d)", m.From, len(text), k.id, epoch)
+}
+
+// SendText broadcasts plain text on the QKD channel: every radio on it and the phones paired to them read it, under the channel key
+func (n *Node) SendText(ctx context.Context, text string) (uint32, error) {
+	if len(text) == 0 || len(text) > MaxChannelText {
+		return 0, fmt.Errorf("message must be 1 to %d bytes", MaxChannelText)
+	}
+	if !utf8.ValidString(text) {
+		return 0, errors.New("message must be UTF-8 text")
+	}
+	n.mu.Lock()
+	cur, parked, epoch := n.cur, n.parked, n.status.Epoch
+	n.mu.Unlock()
+	if cur == nil || parked {
+		return 0, errors.New("no current QKD key in the radio: no rotation has completed, or the radio is parked")
+	}
+	if err := n.radio.Send(ctx, agentproto.SlotQKD, PortText, []byte(text)); err != nil {
+		return 0, err
+	}
+	n.log.Info(logx.TagSend, "channel message, %d bytes, under the QKD channel key (epoch %d)", len(text), epoch)
+	return epoch, nil
+}
+
+// textInbound takes plain channel text heard on the QKD channel, as a phone sends it; it is listed as channel text, never as
+// tamper-checked, and text on any other channel is ignored
+func (n *Node) textInbound(ev agentproto.Event) {
+	if ev.Slot != agentproto.SlotQKD || len(ev.Payload) == 0 || len(ev.Payload) > MaxChannelText || !utf8.Valid(ev.Payload) {
+		return
+	}
+	n.mu.Lock()
+	epoch := n.status.Epoch
+	n.mu.Unlock()
+	m := AppMessage{From: nodeName(ev.From), Epoch: epoch, Text: string(ev.Payload), At: time.Now(), Layer: LayerChannel}
+	n.app.mu.Lock()
+	n.app.deliverLocked(m)
+	n.app.mu.Unlock()
+	n.log.Info(logx.TagRecv, "channel message from %s, %d bytes, under the QKD channel key", m.From, len(ev.Payload))
 }
 
 // Subscribe delivers decrypted messages, starting with the last few held in memory; cancel stops it

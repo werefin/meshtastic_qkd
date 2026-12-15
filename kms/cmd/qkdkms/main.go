@@ -43,6 +43,10 @@ func main() {
 		cmdStatus(args)
 	case "interval":
 		cmdInterval(args)
+	case "ui":
+		cmdUI(args)
+	case "admin":
+		cmdAdmin()
 	case "send":
 		cmdSend(args)
 	case "listen":
@@ -59,6 +63,7 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `usage: qkdkms <command> [flags]
 
+  ui       web interface: install it once, then do everything from the browser
   setup    everything, once per Pi (run with -h for its flags)
   check    verify certificates, QKD box, radio and host
   status   what the running service is doing
@@ -135,12 +140,12 @@ func protocolName(c *config.Config) string {
 	return "ETSI 014"
 }
 
-// stock reads the box's key count; SKIP does not report one
-func stock(n int) string {
+// keyBuffer reads the box's key buffer, ETSI 014 stored_key_count; SKIP does not report one
+func keyBuffer(n int) string {
 	if n < 0 {
-		return "key stock not reported"
+		return "key buffer not reported"
 	}
-	return fmt.Sprintf("%d keys in stock", n)
+	return fmt.Sprintf("key buffer %d", n)
 }
 
 func radioBinary(c *config.Config) string {
@@ -201,7 +206,7 @@ func cmdRun(args []string) int {
 	if st, err := kms.Status(sctx); err != nil {
 		log.Warn(logx.TagKey, "QKD box not reachable yet: %v (retried at every rotation)", err)
 	} else {
-		log.Info(logx.TagKey, "QKD box over %s: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, stock(st.StoredKeyCount))
+		log.Info(logx.TagKey, "QKD box over %s: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, keyBuffer(st.StoredKeyCount))
 		if t := kms.TLS(); t.PostQuantum {
 			log.Info(logx.TagTLS, "session with the box: %s", t)
 		} else {
@@ -325,7 +330,7 @@ func cmdStatus(args []string) {
 		}
 	}
 	fmt.Printf("other Pi      %s\n", peer)
-	box := stock(s.KMS.StoredKeys)
+	box := keyBuffer(s.KMS.StoredKeys)
 	if s.KMS.LastError != "" {
 		box += ", last error: " + s.KMS.LastError
 	}

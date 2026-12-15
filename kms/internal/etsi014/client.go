@@ -1,5 +1,5 @@
-// Package etsi014 fetches fresh keys from a QKD box's KMS over ETSI GS QKD 014, mutual TLS 1.3 only: the master calls enc_keys,
-// the slave calls dec_keys with the master's key_ID; the URL path always names the other side's SAE
+// Package etsi014 fetches fresh keys from a QKD box's KMS over ETSI GS QKD 014, mutual TLS 1.3 only: master calls enc_keys,
+// slave calls dec_keys with master's key_ID; the URL path always names the other side's SAE
 package etsi014
 
 import (
@@ -66,7 +66,7 @@ type Key struct {
 	Bytes []byte
 }
 
-// Status is the ETSI 014 status response, stored_key_count is the box's key stock
+// Status is the ETSI 014 status response, stored_key_count is the box's key buffer
 type Status struct {
 	SourceKME        string `json:"source_KME_ID"`
 	TargetKME        string `json:"target_KME_ID"`
@@ -125,7 +125,7 @@ func TLSConfig(cfg Config) (*tls.Config, error) {
 		// TLS 1.3 only: forward secrecy and AEAD always, an encrypted handshake, nothing to downgrade to; a box limited to TLS 1.2 is refused
 		MinVersion: tls.VersionTLS13,
 		MaxVersion: tls.VersionTLS13,
-		// The QKD keys travel inside this session: prefer the post-quantum hybrid key exchange, so a recording of the key port cannot be
+		// QKD keys travel inside this session: prefer the post-quantum hybrid key exchange, so a recording of the keys port cannot be
 		// decrypted later by a quantum computer; classical X25519 and P-256 only if the box offers nothing better
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256},
 		// Resume sessions between rotations: TLS 1.3 resumption in Go is always psk_dhe_ke, a fresh key exchange, so forward secrecy holds
@@ -294,7 +294,7 @@ func (c *Client) DecKeys(ctx context.Context, ids []string) ([]Key, error) {
 	return out, nil
 }
 
-// DecKey fetches the key the master was given, by key_ID, as slave
+// DecKey fetches the key master was given, by key_ID, as slave
 func (c *Client) DecKey(ctx context.Context, keyID string) (Key, error) {
 	if !ValidKeyID(keyID) {
 		return Key{}, errors.New("etsi014: malformed key_ID")

@@ -10,7 +10,7 @@ const (
 	CmdApply   = "apply"   // set the QKD key to hold and write it now, used after a restart
 	CmdPark    = "park"    // replace the QKD key with a random one nobody has: fail closed
 	CmdControl = "control" // set the control channel key, the channel the two Pis use to agree on keys
-	CmdSend    = "send"    // broadcast a message on the QKD or control channel, coordination or application port
+	CmdSend    = "send"    // broadcast on the QKD or control channel: coordination, application, or plain channel text
 	CmdInfo    = "info"
 )
 
@@ -27,7 +27,7 @@ const (
 	EvDisconnected = "disconnected"
 	EvRestored     = "restored" // the held key was written back after a reconnect or radio reboot
 	EvSettled      = "settled"  // verdict some seconds after a write: did the radio keep the key and stay up
-	EvRx           = "rx"       // a coordination or application message heard over the air
+	EvRx           = "rx"       // a coordination, application or channel text message heard over the air
 )
 
 type Command struct {
@@ -37,7 +37,7 @@ type Command struct {
 	KeyID   string `json:"key_id,omitempty"`
 	Epoch   uint64 `json:"epoch,omitempty"`
 	Slot    string `json:"slot,omitempty"`
-	Port    uint32 `json:"port,omitempty"` // send: 300 coordination (default) or 256 application
+	Port    uint32 `json:"port,omitempty"` // send: 300 coordination (default), 256 application, 1 channel text
 	Payload []byte `json:"payload,omitempty"`
 }
 

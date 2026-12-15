@@ -18,27 +18,32 @@ import (
 	"meshtastic_qkd/kms/internal/config"
 )
 
-// cmdSetup does everything a Pi needs, once: service user, directories, both binaries, config, certificates, the box's key port, the
-// firewall on it, and the service. Run it again to change anything; the previous config is kept as config.json.bak
+// cmdSetup does everything a Pi needs: service user, directories, both binaries, config, certificates, the box's keys port, its firewall
+// and the service. Run again, it keeps the config and changes only what the flags given say; the previous one is kept as config.json.bak
 func cmdSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	role := fs.String("role", "", "master (this Pi's box serves enc_keys, drives rotation) or slave")
-	kmsURL := fs.String("kms", "", "the box on its key port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
+	kmsURL := fs.String("kms", "", "the box on its keys port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
 	protocol := fs.String("protocol", "etsi014", "how the box delivers keys: etsi014 or skip")
 	local := fs.String("local-sae", "", "this Pi's SAE ID on its box")
 	remote := fs.String("remote-sae", "", "the other Pi's SAE ID")
 	certFiles := fs.String("certs", "", "comma-separated: client certificate, its key and the CA (PEM), or one .p12/.pfx bundle from the box")
 	passFile := fs.String("p12-pass-file", "", "file holding the bundle password; without it you are asked")
 	trust := fs.Bool("trust-kms", false, "fetch the box's server certificate now and trust it after showing its fingerprint (box must be reachable)")
-	keyport := fs.String("keyport", "", "interface cabled to the box's key port, e.g. eth0; enables the firewall on it")
-	ip := fs.String("ip", "", "static address on the key port, e.g. 192.168.10.20/24 (default: DHCP)")
-	firewall := fs.Bool("firewall", true, "with -keyport: the key port talks to the box and nothing else")
+	keysport := fs.String("keysport", "", "interface cabled to the box's keys port, e.g. eth0; enables the firewall on it")
+	ip := fs.String("ip", "", "static address on the keys port, e.g. 192.168.10.20/24 (default: DHCP)")
+	firewall := fs.Bool("firewall", true, "with -keysport: the keys port talks to the box and nothing else")
 	interval := fs.Duration("interval", 2*time.Minute, "how often a fresh key goes into the radio")
+	maxAge := fs.String("max-key-age", "", "park the radio on a random key after this long without a rotation; empty: 3 x interval, 0: never")
 	channel := fs.Int("channel", 0, "radio channel slot carrying the QKD key (0 = primary)")
 	control := fs.Int("control-channel", 1, "radio channel slot the two Pis coordinate on")
 	device := fs.String("device", "auto", "radio serial device, auto finds the one attached")
+	hops := fs.Int("hop-limit", 0, "0 when the two radios hear each other directly, 1 to 3 only with relays between the buildings")
+	requirePQ := fs.Bool("require-pq", false, "refuse a TLS session with the box that lacks the post-quantum key exchange")
+	appLayer := fs.Bool("app-layer", true, "a second QKD key per rotation for qkdkms send / listen")
 	peer := fs.String("peer", "", "only if the two Pis' networks route to each other: other Pi as host:"+config.DefaultPort)
 	secret := fs.String("pairing-secret", "", "optional hex, same on both Pis, makes the control channel confidential; \"new\" makes one")
+	secretFile := fs.String("pairing-secret-file", "", "read the pairing secret from this file instead, it stays out of the process list")
 	noStart := fs.Bool("no-start", false, "install but do not start the service")
 	root := fs.String("root", "/", "install under this directory instead of / (dry runs, tests)")
 	fs.Parse(args)
@@ -47,34 +52,96 @@ func cmdSetup(args []string) {
 	if real && !isRoot() {
 		die("setup installs a system service: run it with sudo")
 	}
-	if *secret == "new" {
-		*secret = randomHex(32)
-		fmt.Printf("pairing secret, give the other Pi the same: -pairing-secret %s\n", *secret)
-	}
+	at := func(p string) string { return filepath.Join(*root, p) }
+	cfgPath := at("/etc/qkdkms/config.json")
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 
+	// start from the config already there, so settings no flag names survive a re-run
 	c := config.Default(*role)
-	c.Interval.Duration = *interval
-	c.KMS.URL, c.KMS.LocalSAE, c.KMS.RemoteSAE = *kmsURL, *local, *remote
-	if *protocol != "etsi014" {
-		c.KMS.Protocol = *protocol
+	if old, _ := config.Load(cfgPath); old != nil {
+		c = old
+		fmt.Printf("keeping %s, changing only the flags given\n", cfgPath)
 	}
-	c.Radio.Device, c.Radio.Channel, c.Radio.ControlChannel = *device, *channel, *control
-	c.Peer, c.PairingSecret = *peer, *secret
-	if *peer != "" {
-		c.Listen = ":" + config.DefaultPort
+	if given["role"] {
+		c.Role = *role
+	}
+	if given["kms"] && *kmsURL != c.KMS.URL {
+		c.KMS.URL, c.KMS.ServerName, c.KMS.VerifyHostname = *kmsURL, "", nil // a new box: trust-kms decides the name check again
+	}
+	if given["protocol"] {
+		c.KMS.Protocol = ""
+		if *protocol != "etsi014" {
+			c.KMS.Protocol = *protocol
+		}
+	}
+	if given["local-sae"] {
+		c.KMS.LocalSAE = *local
+	}
+	if given["remote-sae"] {
+		c.KMS.RemoteSAE = *remote
+	}
+	if given["require-pq"] {
+		c.KMS.RequirePQ = *requirePQ
+	}
+	if given["interval"] {
+		c.Interval.Duration = *interval
+	}
+	if given["max-key-age"] {
+		c.MaxKeyAge = nil
+		if *maxAge != "" {
+			d, err := time.ParseDuration(*maxAge)
+			if err != nil {
+				die("-max-key-age: %v", err)
+			}
+			c.MaxKeyAge = &config.Duration{Duration: d}
+		}
+	}
+	if given["device"] {
+		c.Radio.Device = *device
+	}
+	if given["channel"] {
+		c.Radio.Channel = *channel
+	}
+	if given["control-channel"] {
+		c.Radio.ControlChannel = *control
+	}
+	if given["hop-limit"] {
+		c.Radio.HopLimit = *hops
+	}
+	if given["app-layer"] {
+		c.AppLayer = appLayer
+	}
+	if given["peer"] {
+		c.Peer, c.Listen = *peer, ""
+		if *peer != "" {
+			c.Listen = ":" + config.DefaultPort
+		}
+	}
+	if given["pairing-secret-file"] {
+		b, err := os.ReadFile(*secretFile)
+		if err != nil {
+			die("-pairing-secret-file: %v", err)
+		}
+		*secret, given["pairing-secret"] = strings.TrimSpace(string(b)), true
+	}
+	if given["pairing-secret"] {
+		if *secret == "new" {
+			*secret = randomHex(32)
+			fmt.Printf("pairing secret, give the other Pi the same: -pairing-secret %s\n", *secret)
+		}
+		c.PairingSecret = *secret
 	}
 	if err := c.Validate(); err != nil {
 		fs.Usage()
 		die("%v", err)
 	}
 
-	at := func(p string) string { return filepath.Join(*root, p) }
 	c.CertsDir = at("/etc/qkdkms/certs")
-	cfgPath := at("/etc/qkdkms/config.json")
 	step := func(f string, a ...any) { fmt.Printf("  - "+f+"\n", a...) }
 	fmt.Printf("qkdkms setup, %s, %s\n", c.Role, version())
 
-	// 1. service user: no login, no home, in dialout for the radio's serial port
+	// service user: no login, no home, in dialout for the radio's serial port
 	uid, gid := 0, 0
 	if real {
 		if _, err := user.Lookup("qkdkms"); err != nil {
@@ -90,28 +157,20 @@ func cmdSetup(args []string) {
 		uid, _ = strconv.Atoi(u.Uid)
 	}
 
-	// 2. directories: config and certificates readable by the service, writable by root only; state private to the service
+	// directories: config and certificates readable by the service, writable by root only; state private to the service
 	mkdir(at("/etc/qkdkms"), 0o750, 0, gid, real)
 	mkdir(c.CertsDir, 0o750, 0, gid, real)
 	mkdir(at("/var/lib/qkdkms"), 0o700, uid, gid, real)
 	mkdir(at("/usr/local/bin"), 0o755, 0, 0, real)
 	step("directories /etc/qkdkms (root:qkdkms 750), /var/lib/qkdkms (qkdkms 700)")
 
-	// 3. both binaries
-	self, _ := os.Executable()
-	for _, name := range []string{"qkdkms", "qkdradio"} {
-		src := filepath.Join(filepath.Dir(self), name)
-		dst := at("/usr/local/bin/" + name)
-		if same(src, dst) {
-			continue
-		}
-		if err := copyFile(src, dst, 0o755); err != nil {
-			die("installing %s: %v (keep qkdkms and qkdradio in the same folder)", name, err)
-		}
+	// both binaries
+	if err := installBinaries(at("/usr/local/bin")); err != nil {
+		die("%v", err)
 	}
 	step("binaries in /usr/local/bin: qkdkms, qkdradio")
 
-	// 4. config, old one kept
+	// config, old one kept
 	if _, err := os.Stat(cfgPath); err == nil {
 		os.Rename(cfgPath, cfgPath+".bak")
 	}
@@ -122,7 +181,7 @@ func cmdSetup(args []string) {
 	c.CertsDir = at("/etc/qkdkms/certs")
 	step("config %s", cfgPath)
 
-	// 5. certificates
+	// certificates
 	o := owner()
 	if *certFiles != "" {
 		fmt.Println("  - certificates:")
@@ -131,7 +190,7 @@ func cmdSetup(args []string) {
 		}
 	}
 	if *trust {
-		if err := trustKMS(c, cfgPath, false, o); err != nil {
+		if err := trustKMS(c, cfgPath, false, "", o); err != nil {
 			die("%v", err)
 		}
 	}
@@ -140,28 +199,28 @@ func cmdSetup(args []string) {
 		step("certificates still missing: %v", checkClientCert(c))
 	}
 
-	// 6. the key port: static address, and a firewall so the port can reach the box and nothing else can reach the Pi through it
+	// keys port: static address, and a firewall so the port can reach the box and nothing else can reach the Pi through it
 	box := boxAddr(c.KMS.URL)
-	if *keyport != "" && real {
+	if *keysport != "" && real {
 		if *ip != "" {
-			keyportAddress(*keyport, *ip)
-			step("key port %s: %s, no default route through it", *keyport, *ip)
+			keysportAddress(*keysport, *ip)
+			step("keys port %s: %s, no default route through it", *keysport, *ip)
 		}
 		if *firewall {
-			if err := installFirewall(*keyport, box, c.Peer); err != nil {
+			if err := installFirewall(*keysport, box, c.Peer); err != nil {
 				step("firewall NOT installed: %v", err)
 			} else {
-				step("firewall on %s: only %s:%s, nothing inbound", *keyport, box.ip, box.port)
+				step("firewall on %s: only %s:%s, nothing inbound", *keysport, box.ip, box.port)
 			}
 		}
 	}
 
-	// 7. the service
+	// service
 	unitPath := at("/etc/systemd/system/qkdkms.service")
 	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
 		die("%v", err)
 	}
-	if err := os.WriteFile(unitPath, []byte(unit(c, box, *firewall && *keyport != "")), 0o644); err != nil {
+	if err := os.WriteFile(unitPath, []byte(unit(c, box, *firewall && *keysport != "")), 0o644); err != nil {
 		die("%v", err)
 	}
 	step("service %s (sandboxed: no capabilities, read-only system, network limited to the box)", unitPath)
@@ -176,7 +235,7 @@ func cmdSetup(args []string) {
 
 	fmt.Println("\ndone. next:")
 	if !certsOK {
-		fmt.Println("  sudo qkdkms certs trust-kms      once the Pi is on the box's key port, if the box's CA was not in the bundle")
+		fmt.Println("  sudo qkdkms certs trust-kms      once the Pi is on the box's keys port, if the box's CA was not in the bundle")
 		fmt.Println("  sudo systemctl start qkdkms")
 	}
 	fmt.Println("  sudo qkdkms check                everything, end to end")
@@ -296,7 +355,7 @@ WantedBy=multi-user.target
 `, c.Role, after, ipRules)
 }
 
-// installFirewall: the key port reaches the box's HTTPS port (and DHCP), answers nothing, forwards nothing; other interfaces are untouched
+// installFirewall: the keys port reaches the box's HTTPS port (and DHCP), answers nothing, forwards nothing; other interfaces are untouched
 func installFirewall(iface string, box hostPort, peer string) error {
 	nft, err := exec.LookPath("nft")
 	if err != nil {
@@ -320,7 +379,7 @@ func installFirewall(iface string, box hostPort, peer string) error {
 			peerRules += fmt.Sprintf("\t\tiifname %q %s saddr %s udp dport %s accept\n", iface, pf, h, config.DefaultPort)
 		}
 	}
-	rules := fmt.Sprintf(`# written by qkdkms setup: %[1]s is cabled to the QKD box's key port, it talks to the box and to nothing else
+	rules := fmt.Sprintf(`# written by qkdkms setup: %[1]s is cabled to the QKD box's keys port, it talks to the box and to nothing else
 table inet qkdkms {}
 delete table inet qkdkms
 table inet qkdkms {
@@ -345,19 +404,19 @@ table inet qkdkms {
 	}
 }
 `, iface, fam, box.ip, box.port, peerRules)
-	if err := os.WriteFile("/etc/qkdkms/keyport.nft", []byte(rules), 0o640); err != nil {
+	if err := os.WriteFile("/etc/qkdkms/keysport.nft", []byte(rules), 0o640); err != nil {
 		return err
 	}
 	svc := fmt.Sprintf(`# written by qkdkms setup
 [Unit]
-Description=qkdkms: the QKD box key port talks to the box only
+Description=qkdkms: the QKD box keys port talks to the box only
 Wants=network-pre.target
 Before=network-pre.target qkdkms.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=%[1]s -f /etc/qkdkms/keyport.nft
+ExecStart=%[1]s -f /etc/qkdkms/keysport.nft
 ExecStop=%[1]s delete table inet qkdkms
 
 [Install]
@@ -373,16 +432,16 @@ WantedBy=multi-user.target
 	return nil
 }
 
-// keyportAddress gives the key port a fixed address through NetworkManager, never a default route
-func keyportAddress(iface, cidr string) {
+// keysportAddress gives the keys port a fixed address through NetworkManager, never a default route
+func keysportAddress(iface, cidr string) {
 	if _, err := exec.LookPath("nmcli"); err != nil {
 		fmt.Printf("  - nmcli not found, set %s to %s yourself\n", iface, cidr)
 		return
 	}
-	exec.Command("nmcli", "connection", "delete", "qkdkms-keyport").Run()
-	run("nmcli", "connection", "add", "type", "ethernet", "ifname", iface, "con-name", "qkdkms-keyport",
+	exec.Command("nmcli", "connection", "delete", "qkdkms-keysport").Run()
+	run("nmcli", "connection", "add", "type", "ethernet", "ifname", iface, "con-name", "qkdkms-keysport",
 		"ipv4.method", "manual", "ipv4.addresses", cidr, "ipv4.never-default", "yes", "ipv6.method", "disabled", "connection.autoconnect", "yes")
-	exec.Command("nmcli", "connection", "up", "qkdkms-keyport").Run() // fails harmlessly while the cable is not in
+	exec.Command("nmcli", "connection", "up", "qkdkms-keysport").Run() // fails harmlessly while the cable is not in
 }
 
 func run(name string, args ...string) {
@@ -408,6 +467,22 @@ func writeOwned(p string, b []byte, mode os.FileMode, uid, gid int, chown bool) 
 	os.Chmod(p, mode)
 	if chown {
 		return os.Chown(p, uid, gid)
+	}
+	return nil
+}
+
+// installBinaries copies qkdkms and qkdradio from the folder this binary runs from, unless they already run from there
+func installBinaries(dir string) error {
+	self, _ := os.Executable()
+	for _, name := range []string{"qkdkms", "qkdradio"} {
+		src := filepath.Join(filepath.Dir(self), name)
+		dst := filepath.Join(dir, name)
+		if same(src, dst) {
+			continue
+		}
+		if err := copyFile(src, dst, 0o755); err != nil {
+			return fmt.Errorf("installing %s: %v (keep qkdkms and qkdradio in the same folder)", name, err)
+		}
 	}
 	return nil
 }
