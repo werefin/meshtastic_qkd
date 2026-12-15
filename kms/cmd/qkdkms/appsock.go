@@ -23,8 +23,9 @@ import (
 // also checks the caller's credentials, so only root and the service user get in. Plaintext crosses only this socket, never a log or a file
 
 type appRequest struct {
-	Op   string `json:"op"` // send or listen
-	Text string `json:"text,omitempty"`
+	Op      string `json:"op"` // send or listen
+	Text    string `json:"text,omitempty"`
+	Channel bool   `json:"channel,omitempty"` // send as plain channel text, which phones read too
 }
 
 type appReply struct {
@@ -85,7 +86,11 @@ func handleApp(ctx context.Context, c *net.UnixConn, node *link.Node, log *logx.
 	switch req.Op {
 	case "send":
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		epoch, err := node.SendApp(sctx, req.Text)
+		send := node.SendApp
+		if req.Channel {
+			send = node.SendText
+		}
+		epoch, err := send(sctx, req.Text)
 		cancel()
 		if err != nil {
 			enc.Encode(appReply{Err: err.Error()})
@@ -132,23 +137,28 @@ func dialApp(path string) (*net.UnixConn, error) {
 func cmdSend(args []string) {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	path := fs.String("config", defaultConfig, "config file")
+	channel := fs.Bool("channel", false, "plain channel text, which phones with the Meshtastic app read too")
 	fs.Parse(args)
 	text := strings.Join(fs.Args(), " ")
 	if text == "" {
-		die(`usage: sudo qkdkms send "text"`)
+		die(`usage: sudo qkdkms send [-channel] "text"`)
 	}
 	c, err := dialApp(appSocket(load(*path)))
 	if err != nil {
 		die("%v", err)
 	}
 	defer c.Close()
-	json.NewEncoder(c).Encode(appRequest{Op: "send", Text: text})
+	json.NewEncoder(c).Encode(appRequest{Op: "send", Text: text, Channel: *channel})
 	var r appReply
 	if err := json.NewDecoder(c).Decode(&r); err != nil {
 		die("no answer from the service: %v", err)
 	}
 	if !r.OK {
 		die("%s", r.Err)
+	}
+	if *channel {
+		fmt.Printf("sent as channel text under the QKD channel key of epoch %d\n", r.Epoch)
+		return
 	}
 	fmt.Printf("sent, AES-256-GCM under the application key of epoch %d, on the QKD channel\n", r.Epoch)
 }
@@ -170,6 +180,6 @@ func cmdListen(args []string) {
 		if err := dec.Decode(&m); err != nil {
 			die("service closed the connection: %v", err)
 		}
-		fmt.Printf("%s  %s  epoch %d  %s\n", m.At.Format("15:04:05"), m.From, m.Epoch, m.Text)
+		fmt.Printf("%s  %s  %-7s  %s\n", m.At.Format("15:04:05"), m.From, m.Layer, m.Text)
 	}
 }

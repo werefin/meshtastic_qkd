@@ -105,7 +105,7 @@ func TestWrongSAERefused(t *testing.T) {
 	if _, err := wrong.EncKey(context.Background()); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("expected 401, got %v", err)
 	}
-	// the master itself cannot dec_keys its own key at the slave's KME, and an attacker's key_ID is unknown
+	// master itself cannot dec_keys its own key at slave's KME, and an attacker's key_ID is unknown
 	a := m.client(t, m.urlA, "sae-a", "SAE_B")
 	k, _ := a.EncKey(context.Background())
 	if _, err := a.DecKey(context.Background(), k.ID); err == nil {

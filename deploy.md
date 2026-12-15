@@ -5,9 +5,9 @@
 | Raspberry Pi Zero 2 W | Raspberry Pi OS Lite 64-bit |
 | USB OTG hub with Ethernet, or an Ethernet HAT | Zero has one USB port, and it needs both the radio and the cable to the box |
 | Seeed Wio Tracker L1, or any Meshtastic radio | stock firmware |
-| QKD box's key port | plus that SAE's certificate bundle from the box |
+| QKD box's keys port | plus that SAE's certificate bundle from the box |
 
-The cable from the box's key port goes into the hub's Ethernet port, the radio into one of its USB ports, the hub into the Pi.
+The cable from the box's keys port goes into the hub's Ethernet port, the radio into one of its USB ports, the hub into the Pi.
 
 ### Prepare the two radios, once
 
@@ -46,23 +46,45 @@ curl -X POST 127.0.0.1:8080/link/up     # fiber back: radios re-key by themselve
 curl 127.0.0.1:8080/status
 ```
 
-### Set up each Pi
+### Set up each Pi from the browser
 
-Copy `qkdkms`, `qkdradio`, `SHA256SUMS` and the certificate bundle to the Pi:
+Copy `qkdkms`, `qkdradio` and `SHA256SUMS` to the Pi, then one command:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+sudo ./qkdkms ui
+```
+
+It installs both binaries and the web interface, turns the Pi's Wi-Fi into its own network with no internet behind it, and prints that network's name and password, the SHA-256 of the certificate the Pi made for the page, and a one-time code. Ten seconds later the Wi-Fi switches over, so an SSH session over the building Wi-Fi still sees all of it. Join the Pi's network from a laptop or phone and open `https://10.42.0.1`; the browser warns once about the certificate, compare its SHA-256 with the one printed. Type the code, choose a password of 10 characters or more, open Setup, fill in the role, the box address, the two SAE IDs, the certificate bundle and the keys port, and apply. The page then shows the rotation live; certificates, the interval, the service, the radio, the check, the log and messages to the other Pi are all on it.
+
+| command | when |
+|---|---|
+| `sudo qkdkms ui -reset-password` | password forgotten: prints a new one-time code |
+| `sudo qkdkms ui -port 8443` | another HTTPS port than 443 |
+| `sudo qkdkms ui -new-wifi-password` | a new password for the Pi's own Wi-Fi |
+| `sudo qkdkms ui -no-hotspot` | keep the Pi's Wi-Fi as it is, the page is then reached over the building network |
+| `sudo qkdkms ui -remove` | remove the web interface and the Pi's own Wi-Fi, the building Wi-Fi connects again, the QKD service stays |
+| `go run ./kms/internal/webui/preview` | on the laptop: the web interface against a simulated Pi, `https://localhost:8443` |
+
+The Pi's own Wi-Fi uses WPA2 with AES and forwards nothing: its clients reach the page and nothing behind the Pi. The interface listens only to private networks, never through the keys port, and has its own unprivileged user that cannot read the config, the certificates or the keys. Every privileged action goes through a root helper that systemd starts per request on a socket only that user can open; [security.md](security.md) has the details.
+
+### Set up each Pi from the command line
+
+The same without a browser. Copy `qkdkms`, `qkdradio`, `SHA256SUMS` and the certificate bundle to the Pi:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
 
 # building A
-sudo ./qkdkms setup -role master -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B -certs sae_a.p12 -keyport eth0 -ip 192.168.10.20/24
+sudo ./qkdkms setup -role master -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B -certs sae_a.p12 -keysport eth0 -ip 192.168.10.20/24
 
 # building B
-sudo ./qkdkms setup -role slave -kms https://192.168.20.1/api/v1/keys -local-sae SAE_B -remote-sae SAE_A -certs sae_b.p12 -keyport eth0 -ip 192.168.20.20/24
+sudo ./qkdkms setup -role slave -kms https://192.168.20.1/api/v1/keys -local-sae SAE_B -remote-sae SAE_A -certs sae_b.p12 -keysport eth0 -ip 192.168.20.20/24
 ```
 
-Setup installs both binaries, the config, the certificates, a firewall on the key port and the service. Then plug in the radio and the key port cable. The service starts at boot.
+Setup installs both binaries, the config, the certificates, a firewall on the keys port and the service. Then plug in the radio and the keys port cable. The service starts at boot.
 
-`-certs` takes a `.p12` bundle or PEM files (`client.crt,client.key,ca.crt`). If the bundle has no CA, add `-trust-kms` while the Pi is on the key port: it shows the box's certificate fingerprint before trusting it. To make the private key on the Pi instead, run `sudo qkdkms certs request`, have the box sign the CSR, then pass `-certs signed.crt,ca.crt`. Run setup again to change anything.
+`-certs` takes a `.p12` bundle or PEM files (`client.crt,client.key,ca.crt`). If the bundle has no CA, add `-trust-kms` while the Pi is on the keys port: it shows the box's certificate fingerprint before trusting it. To make the private key on the Pi instead, run `sudo qkdkms certs request` (EC P-256, never RSA), have the box sign the CSR, then pass `-certs signed.crt,ca.crt`. Run setup again to change anything: it keeps the config and changes only what the flags given say.
 
 ### Check and run
 
@@ -84,7 +106,7 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 
 ### Rotation interval
 
-By default a fresh key goes into the radios every 2 minutes. Choose another interval at setup with `-interval 5m`, or change it later on both Pis:
+By default a fresh key goes into the radios every 2 minutes. Choose another interval at setup with `-interval 5m`, in the web interface under Service and radio, or later on both Pis with:
 
 ```bash
 sudo qkdkms interval        # every 2m0s, radios parked after 6m0s without a rotation
@@ -117,7 +139,7 @@ Give both Pis the same interval. Each parks its radio on a random key after thre
 
 | problem | fix |
 |---|---|
-| QKD box FAIL, timeout | key port cable, `-ip` subnet, box URL |
+| QKD box FAIL, timeout | keys port cable, `-ip` subnet, box URL |
 | `certificate signed by unknown authority` | `sudo qkdkms certs trust-kms` |
 | `protocol version not supported` | the box offers TLS 1.2 at most; this system requires TLS 1.3, enable it on the box |
 | SKIP box asks for a pre-shared key | TLS with a pre-shared key is not supported; configure the box for certificates over TLS 1.3, as the SKIP draft allows |

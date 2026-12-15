@@ -19,8 +19,8 @@ const (
 	msgSwitch   = 3 // master: switch D ms after you hear this
 	msgSwitched = 4 // slave: switched, sent under the new key, so it is also the over-the-air proof slave-->master
 	msgActive   = 5 // master: heard you, sent under the new key, proof master-->slave
-	msgReject   = 6 // slave: could not take key_ID, unauthenticated, only shortens the master's wait
-	msgHello    = 7 // slave: my current key_ID, so the master can tell whether the two are in step
+	msgReject   = 6 // slave: could not take key_ID, unauthenticated, only shortens master's wait
+	msgHello    = 7 // slave: my current key_ID, so master can tell whether the two are in step
 )
 
 const (
@@ -34,7 +34,7 @@ const (
 
 var msgNames = map[byte]string{msgPropose: "PROPOSE", msgAccept: "ACCEPT", msgSwitch: "SWITCH", msgSwitched: "SWITCHED", msgActive: "ACTIVE", msgReject: "REJECT", msgHello: "HELLO"}
 
-// Reject codes, deliberately coarse: details stay in the slave's own log
+// Reject codes, deliberately coarse: details stay in slave's own log
 const (
 	rejectKMS     = 1
 	rejectConfirm = 2

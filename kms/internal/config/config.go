@@ -15,7 +15,7 @@ import (
 
 const (
 	RoleMaster = "master" // calls enc_keys on its box and drives the rotation
-	RoleSlave  = "slave"  // calls dec_keys on its box with the key_ID the master sends
+	RoleSlave  = "slave"  // calls dec_keys on its box with the key_ID master sends
 
 	DefaultPort = "7845"
 )

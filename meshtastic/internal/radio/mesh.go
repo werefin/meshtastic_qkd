@@ -9,6 +9,7 @@ import (
 // Field numbers from meshtastic/protobufs (admin, mesh, channel, config, portnums .proto), checked against master
 
 const (
+	PortText    = 1   // TEXT_MESSAGE_APP: plain channel text, what the Meshtastic phone app sends
 	PortRouting = 5   // ROUTING_APP: ACKs and NAKs
 	PortAdmin   = 6   // ADMIN_APP
 	PortQKD     = 300 // private range 256-511: coordination between the two Pis

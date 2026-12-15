@@ -82,7 +82,7 @@ func TestFullStackWithMockBoxes(t *testing.T) {
 	})
 }
 
-// The same chain with keys over SKIP: the master gets new keys, the slave gets them by keyId, hex keyIds travel over the air
+// The same chain with keys over SKIP: master gets new keys, slave gets them by keyId, hex keyIds travel over the air
 func TestFullStackSKIP(t *testing.T) {
 	dir := t.TempDir()
 	pki := mockkms.PKI{Dir: dir}

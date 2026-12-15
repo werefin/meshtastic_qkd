@@ -518,8 +518,14 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 			return fail(err)
 		}
 		port := uint64(radio.PortQKD)
-		if c.Port == radio.PortApp {
+		switch c.Port {
+		case radio.PortApp:
 			port = radio.PortApp
+		case radio.PortText:
+			if c.Slot != agentproto.SlotQKD {
+				return fail(errors.New("channel text goes on the QKD channel only"))
+			}
+			port = radio.PortText
 		}
 		if err := s.SendBroadcast(uint32(idx), port, c.Payload); err != nil {
 			return fail(err)
@@ -722,8 +728,8 @@ func (a *Agent) settle(ctx context.Context, s *radio.Session, key []byte, keyID 
 	a.cfg.Emit(ev)
 }
 
-// forwardRx hands every coordination or application message heard on the QKD or control channel to qkdkms, naming the channel it was
-// decrypted under and its port
+// forwardRx hands qkdkms every coordination or application message heard on the QKD or control channel, and plain channel text
+// heard on the QKD channel, naming the channel it was decrypted under and its port
 func (a *Agent) forwardRx(s *radio.Session) {
 	for {
 		select {
@@ -737,7 +743,7 @@ func (a *Agent) forwardRx(s *radio.Session) {
 			case a.cfg.Control >= 0 && int32(p.Channel) == a.cfg.Control:
 				slot = agentproto.SlotControl
 			}
-			if slot != "" {
+			if slot != "" && (p.Port != radio.PortText || slot == agentproto.SlotQKD) {
 				a.cfg.Emit(agentproto.Event{Ev: agentproto.EvRx, OK: true, Slot: slot, From: p.From, Port: p.Port, Payload: p.Payload})
 			}
 		}

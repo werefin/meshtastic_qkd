@@ -87,7 +87,7 @@ func (c *Client) Capabilities(ctx context.Context) (Capabilities, error) {
 	return cp, err
 }
 
-// Status maps the capabilities onto the box status the rotation reports; SKIP has no stock count, so StoredKeyCount is -1
+// Status maps the capabilities onto the box status the rotation reports; SKIP reports no key buffer, so StoredKeyCount is -1
 func (c *Client) Status(ctx context.Context) (etsi014.Status, error) {
 	cp, err := c.Capabilities(ctx)
 	if err != nil {

@@ -64,16 +64,16 @@ func cmdCheck(args []string) int {
 		cancel()
 		switch {
 		case err != nil && strings.Contains(err.Error(), "protocol version"):
-			line("FAIL", "QKD box", "the box does not offer TLS 1.3, which this system requires: enable TLS 1.3 on the box's key port")
+			line("FAIL", "QKD box", "the box does not offer TLS 1.3, which this system requires: enable TLS 1.3 on the box's keys port")
 		case err != nil:
-			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in the key port? box address %s?)", err, c.KMS.URL))
+			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in the keys port? box address %s?)", err, c.KMS.URL))
 		default:
-			line("OK", "QKD box", fmt.Sprintf("%s over mutual TLS: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, stock(st.StoredKeyCount)))
+			line("OK", "QKD box", fmt.Sprintf("%s over mutual TLS: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, keyBuffer(st.StoredKeyCount)))
 			if st.KeySize != 0 && st.KeySize != c.KMS.KeyBits {
 				line("WARN", "", fmt.Sprintf("box default is %d bits, qkdkms asks for %d", st.KeySize, c.KMS.KeyBits))
 			}
 			if st.StoredKeyCount == 0 {
-				line("WARN", "", "no keys in stock: is the QKD link up?")
+				line("WARN", "", "key buffer empty: is the QKD link up?")
 			}
 			if t := kms.TLS(); t.PostQuantum {
 				line("OK", "", "TLS: "+t.String())
@@ -132,9 +132,9 @@ func cmdCheck(args []string) int {
 		line("WARN", "", "clock not synchronised: certificate validity is checked against it; rotation itself needs no clock (an RTC module helps offline)")
 	}
 	if out, err := exec.Command("nft", "list", "table", "inet", "qkdkms").CombinedOutput(); err == nil && len(out) > 0 {
-		line("OK", "", "key port firewall active")
+		line("OK", "", "keys port firewall active")
 	} else {
-		line("INFO", "", "no key port firewall (setup -keyport eth0 installs one)")
+		line("INFO", "", "no keys port firewall (setup -keysport eth0 installs one)")
 	}
 	if serviceActive() {
 		line("OK", "service", "running: sudo qkdkms status")

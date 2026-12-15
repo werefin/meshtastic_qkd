@@ -4,7 +4,7 @@
 
 | where | how it is protected |
 |---|---|
-| QKD box to `qkdkms` | mutual TLS 1.3 only, ETSI 014 or SKIP, on the box's key port; post-quantum hybrid key exchange (X25519MLKEM768) whenever the box supports it |
+| QKD box to `qkdkms` | mutual TLS 1.3 only, ETSI 014 or SKIP, on the box's keys port; post-quantum hybrid key exchange (X25519MLKEM768) whenever the box supports it |
 | `qkdkms` memory | locked: no swap, no core dump, no ptrace from other processes; the application key stays here |
 | `qkdkms` to `qkdradio` | a private pipe between the two processes |
 | `qkdradio` to the radio | USB |
@@ -35,11 +35,34 @@ An application message is encrypted twice, under two independent QKD keys.
 | uses the radio's remote admin channel | nothing | radios with the legacy admin channel on are refused |
 | bridges the channel to MQTT | nothing | uplink and downlink are forced off on the QKD channel |
 | takes the radio | nothing after power-off | key only in RAM |
-| reaches the Pi through the key port | nothing | firewall: the key port talks to the box only |
+| reaches the Pi through the keys port | nothing | firewall: the keys port talks to the box only |
 | compromises the service | the radio's USB port and the box's API | systemd sandbox: no capabilities, read-only system, network limited to the box |
-| records the key port cable to decrypt it later | nothing, when the box supports post-quantum TLS | the session prefers X25519MLKEM768; `kms.require_pq_tls` refuses anything else |
+| records the keys port cable to decrypt it later | nothing, when the box supports post-quantum TLS | the session prefers X25519MLKEM768; `kms.require_pq_tls` refuses anything else |
 | floods forged HELLOs to drain the box | at most one rotation a minute | HELLO-driven rotations are rate limited, failed proposals slow down further attempts |
 | stops the rotation | a radio link that goes quiet | after `max_key_age` both radios park on random keys |
+
+### Web interface
+
+Optional, installed by `sudo qkdkms ui`. It is split in two so the part that talks to the network never runs as root.
+
+| part | runs as | can |
+|---|---|---|
+| `qkdkms ui serve` | its own user, sandboxed: no capabilities but binding port 443, read-only system, `/etc/qkdkms`, `/var/lib/qkdkms` and `/run/qkdkms` invisible, private networks only | serve the page, check the password, forward one request at a time |
+| `qkdkms admin` | root, started by systemd per request on a socket only the web user can open | the requests on a fixed list, every value checked again; nothing else |
+
+| an attacker who | gets | because |
+|---|---|---|
+| watches the network | nothing | TLS 1.3 only, post-quantum hybrid key exchange preferred, a certificate whose SHA-256 the install prints |
+| guesses the password | a growing wait | PBKDF2-SHA256 with 600 000 rounds, wrong attempts back off up to a minute, the one-time code of the first sign-in works once |
+| lures the operator to another site | nothing | every request needs a custom header, the session cookie is host-only, HTTPS-only, invisible to scripts and never sent cross-site; other host names are refused, which stops DNS rebinding |
+| sends a message that looks like a page | plain text | the page sets every value as text, a content security policy forbids inline and outside scripts |
+| breaks into the web process | the page's own state | no key, certificate or config is reachable from it; the root helper refuses anything off its list |
+| reads the browser | no keys | the helper strips key_IDs and check values from status, radio data and messages, and hides them in the log, before anything leaves the Pi |
+| joins the Pi's own Wi-Fi | a sign-in page | WPA2 with AES and a random password of about 99 bits; the Pi forwards nothing from that network, so it is a way to the page and nowhere else |
+
+Messages sent on the channel, the ones phones with the Meshtastic app read, are protected by the QKD channel key alone: no per-message integrity, and every paired phone holds that key. The page marks them as channel messages; messages between the two Pis only keep the second QKD key and its integrity check.
+
+Passwords, bundle passwords, pairing secrets and private keys are zeroed in both processes once used; they reach the commands the helper runs on their own pipes, never on a command line, and uploaded files sit in RAM only for the time of the request.
 
 ### Limits
 

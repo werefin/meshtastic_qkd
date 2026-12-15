@@ -24,7 +24,7 @@ type boxes struct {
 	store   map[string][]byte
 	n       int
 	decs    int
-	corrupt bool // the slave's box hands out a different key for the same key_ID
+	corrupt bool // slave's box hands out a different key for the same key_ID
 }
 
 type masterBox struct{ *boxes }
@@ -346,7 +346,7 @@ func TestLossyAirRecovers(t *testing.T) {
 	sameKeys(t, p)
 }
 
-// The slave's box returns a different key for the same key_ID: nothing activates anywhere
+// Slave's box returns a different key for the same key_ID: nothing activates anywhere
 func TestMismatchedBoxesNeverActivate(t *testing.T) {
 	b := &boxes{store: map[string][]byte{}, corrupt: true}
 	p := startPair(t, b, false, time.Minute)
@@ -396,11 +396,11 @@ func TestReplayAndForgeryIgnored(t *testing.T) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.decs-decs > 1 {
-		t.Fatalf("replay drove the slave's box %d times", b.decs-decs)
+		t.Fatalf("replay drove slave's box %d times", b.decs-decs)
 	}
 }
 
-// A restarted slave has no key, its HELLO makes the master rotate at once instead of waiting a full interval
+// A restarted slave has no key, its HELLO makes master rotate at once instead of waiting a full interval
 func TestSlaveRestartResyncs(t *testing.T) {
 	b := &boxes{store: map[string][]byte{}}
 	p := startPair(t, b, false, time.Hour)
@@ -566,12 +566,63 @@ func TestApplicationLayer(t *testing.T) {
 	}
 }
 
-// Forged HELLOs on the control channel cannot make the master burn through the box's keys: at most one rotation per HelloGap
+// Plain channel text, what a phone with the Meshtastic app sends, reaches the other Pi marked as channel text, on the QKD channel only
+func TestChannelTextBridge(t *testing.T) {
+	b := &boxes{store: map[string][]byte{}}
+	p := startPair(t, b, false, time.Minute)
+	waitFor(t, 10*time.Second, "first rotation", func() bool { return fires(p.sr) >= 1 && p.m.isInSync() })
+	waitFor(t, 5*time.Second, "slave in step", func() bool { return p.s.currentID() == p.m.currentID() })
+
+	got, _, stop := p.s.Subscribe()
+	defer stop()
+	if _, err := p.m.SendText(context.Background(), "phones read this too"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-got:
+		if m.Text != "phones read this too" || m.Layer != LayerChannel || m.KeyID != "" {
+			t.Fatalf("got %+v", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("channel text not delivered")
+	}
+	p.air.mu.Lock()
+	var onAir sent
+	for _, s := range p.air.log {
+		if s.port == PortText {
+			onAir = s
+		}
+	}
+	p.air.mu.Unlock()
+	if onAir.slot != agentproto.SlotQKD {
+		t.Fatal("channel text must travel on the QKD channel, under its QKD key")
+	}
+
+	p.s.textInbound(agentproto.Event{Slot: agentproto.SlotControl, From: 0xA, Port: PortText, Payload: []byte("on the control channel")})
+	p.s.textInbound(agentproto.Event{Slot: agentproto.SlotQKD, From: 0xA, Port: PortText, Payload: []byte{0xff, 0xfe}})
+	p.s.textInbound(agentproto.Event{Slot: agentproto.SlotQKD, From: 0xA, Port: PortText, Payload: bytes.Repeat([]byte("x"), MaxChannelText+1)})
+	select {
+	case m := <-got:
+		t.Fatalf("text off the QKD channel, not UTF-8 or oversized delivered: %+v", m)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := p.m.SendText(context.Background(), strings.Repeat("x", MaxChannelText+1)); err == nil {
+		t.Fatal("oversized channel text accepted")
+	}
+	p.m.mu.Lock()
+	p.m.parked = true
+	p.m.mu.Unlock()
+	if _, err := p.m.SendText(context.Background(), "into a parked radio"); err == nil {
+		t.Fatal("channel text sent while the radio is parked on a random key")
+	}
+}
+
+// Forged HELLOs on the control channel cannot make master burn through the box's keys: at most one rotation per HelloGap
 func TestHelloFloodIsRateLimited(t *testing.T) {
 	b := &boxes{store: map[string][]byte{}}
 	p := startPair(t, b, false, time.Hour)
 	waitFor(t, 10*time.Second, "first rotation", func() bool { return fires(p.sr) >= 1 && p.m.isInSync() })
-	p.m.opt.HelloGap = 1500 * time.Millisecond // set while the master idles for an hour, read only when a HELLO arrives
+	p.m.opt.HelloGap = 1500 * time.Millisecond // set while master idles for an hour, read only when a HELLO arrives
 	b.mu.Lock()
 	before := b.n
 	b.mu.Unlock()

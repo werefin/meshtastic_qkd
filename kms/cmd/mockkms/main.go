@@ -28,7 +28,7 @@ func main() {
 	saeB := flag.String("sae-b", "SAE_B", "SAE ID of Pi B")
 	rate := flag.Float64("rate", 2, "keys per second the simulated QKD link distils")
 	maxKeys := flag.Int("max", 2000, "max_key_count")
-	initial := flag.Int("initial", 100, "keys in stock at start")
+	initial := flag.Int("initial", 100, "keys in the buffer at start")
 	admin := flag.String("admin", "127.0.0.1:8080", "admin HTTP (link down/up, eavesdropper), keep it on localhost")
 	flag.Parse()
 

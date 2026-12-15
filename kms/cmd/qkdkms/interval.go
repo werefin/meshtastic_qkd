@@ -10,7 +10,7 @@ import (
 )
 
 // cmdInterval shows or changes how often a fresh key goes into the radio, keeping the rest of the config
-// Both Pis need the same value: the slave parks its radio after three of its own intervals without a rotation
+// Both Pis need the same value: slave parks its radio after three of its own intervals without a rotation
 func cmdInterval(args []string) {
 	fs := flag.NewFlagSet("interval", flag.ExitOnError)
 	path := fs.String("config", defaultConfig, "config file")

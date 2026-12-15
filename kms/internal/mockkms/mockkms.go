@@ -32,7 +32,7 @@ type Config struct {
 	KeySize   int     // bits, the box's default key size
 	Rate      float64 // keys per second the simulated QKD link distils
 	Max       int     // max_key_count
-	Initial   int     // stock at start
+	Initial   int     // key buffer at start
 	MaxPerReq int
 	Log       *logx.Logger
 }
@@ -43,7 +43,7 @@ type reservation struct {
 	at            time.Time
 }
 
-// reserveTTL: a key the slave never fetched expires, as on a real KMS, so the mock's memory stays bounded
+// reserveTTL: a key slave never fetched expires, as on a real KMS, so the mock's memory stays bounded
 const reserveTTL = 10 * time.Minute
 
 // expire drops reservations older than reserveTTL, wiping their keys; the caller holds mu
@@ -141,7 +141,7 @@ func (p *Pair) Start(ctx context.Context, lnA, lnB net.Listener) error {
 	return nil
 }
 
-// distil grows the stock at Rate while the link is up
+// distil grows the key buffer at Rate while the link is up
 func (p *Pair) distil(ctx context.Context) {
 	if p.cfg.Rate <= 0 {
 		return
@@ -169,12 +169,12 @@ func (p *Pair) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"link_up": p.linkUp, "stock": p.stock, "max": p.cfg.Max, "rate_per_s": p.cfg.Rate,
+		writeJSON(w, 200, map[string]any{"link_up": p.linkUp, "key_buffer": p.stock, "max": p.cfg.Max, "rate_per_s": p.cfg.Rate,
 			"issued": p.issued, "fetched": p.fetched, "pending": len(p.reserved)})
 	})
 	mux.HandleFunc("POST /link/down", func(w http.ResponseWriter, _ *http.Request) {
 		p.SetLink(false, false)
-		writeJSON(w, 200, map[string]string{"link": "down, stock kept until used"})
+		writeJSON(w, 200, map[string]string{"link": "down, key buffer kept until used"})
 	})
 	mux.HandleFunc("POST /link/up", func(w http.ResponseWriter, _ *http.Request) {
 		p.SetLink(true, false)
@@ -182,12 +182,12 @@ func (p *Pair) AdminHandler() http.Handler {
 	})
 	mux.HandleFunc("POST /eve", func(w http.ResponseWriter, _ *http.Request) {
 		p.SetLink(false, true)
-		writeJSON(w, 200, map[string]string{"link": "down: QBER over threshold, stock discarded"})
+		writeJSON(w, 200, map[string]string{"link": "down: QBER over threshold, key buffer discarded"})
 	})
 	return mux
 }
 
-// SetLink takes the simulated fiber down or up; discard also drops the stock and every key not yet fetched, as after an eavesdropping alarm
+// SetLink takes the simulated fiber down or up; discard also drops the key buffer and every key not yet fetched, as after an eavesdropping alarm
 func (p *Pair) SetLink(up, discard bool) {
 	p.mu.Lock()
 	p.linkUp = up
@@ -201,7 +201,7 @@ func (p *Pair) SetLink(up, discard bool) {
 		state = "DOWN"
 	}
 	if discard {
-		state += ", eavesdropper detected: stock and pending keys discarded"
+		state += ", eavesdropper detected: key buffer and pending keys discarded"
 	}
 	p.cfg.Log.Warn(logx.TagKey, "QKD link %s", state)
 }
@@ -331,7 +331,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 		p.mu.Unlock()
 		msg := "keys exhausted, wait for the QKD link to distil more"
 		if !up {
-			msg = "QKD link down, no keys in stock"
+			msg = "QKD link down, key buffer empty"
 		}
 		k.pair.cfg.Log.Warn(logx.TagKey, "%s: enc_keys from %s refused: %s", k.id, caller, msg)
 		etsiError(w, 503, msg)
@@ -352,7 +352,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	p.issued += number
 	stock := p.stock
 	p.mu.Unlock()
-	k.pair.cfg.Log.Info(logx.TagKey, "%s: enc_keys %s-->%s, %d x %d bits, key_ID %v, stock %d", k.id, caller, k.peerSAE, number, size, ids, stock)
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: enc_keys %s-->%s, %d x %d bits, key_ID %v, key buffer %d", k.id, caller, k.peerSAE, number, size, ids, stock)
 	writeJSON(w, 200, map[string]any{"keys": keys})
 }
 

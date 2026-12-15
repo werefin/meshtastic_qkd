@@ -37,7 +37,7 @@ type Options struct {
 	Confirm    bool          // master sends ACTIVE, proving master-->slave under the new key too
 	AppLayer   bool          // master: fetch a second key per rotation for application messages (AES-256-GCM)
 	Hops       int           // hop limit of the radios' broadcasts: 0 direct range, more with relays, scales the waits
-	HelloGap   time.Duration // HELLO from the slave starts a rotation at most this often, so forged HELLOs cannot drain the box; 0 means 1m
+	HelloGap   time.Duration // HELLO from slave starts a rotation at most this often, so forged HELLOs cannot drain the box; 0 means 1m
 	ControlKey []byte
 	StateDir   string
 	StatusFile string
@@ -306,6 +306,10 @@ func (n *Node) pumpRadio(ctx context.Context) {
 				n.appInbound(ev)
 				continue
 			}
+			if ev.Port == PortText {
+				n.textInbound(ev)
+				continue
+			}
 			m, err := decodeMsg(ev.Payload)
 			if err != nil {
 				continue
@@ -403,7 +407,7 @@ func (n *Node) runMaster(ctx context.Context) error {
 	}
 }
 
-// helloOutOfStep: the slave announced its key_ID, tagged under that key; anything but our own current key means rotate now
+// helloOutOfStep: slave announced its key_ID, tagged under that key; anything but our own current key means rotate now
 func (n *Node) helloOutOfStep(f frame) bool {
 	n.mu.Lock()
 	cur, parked := n.cur, n.parked
@@ -411,7 +415,7 @@ func (n *Node) helloOutOfStep(f frame) bool {
 	if cur != nil && !parked && f.msg.KeyID == cur.id && cur.verify(f.msg, f.from) {
 		return false
 	}
-	n.log.Info(logx.TagRot, "slave %s holds key_ID %q, this side %q: rotating now", nodeName(f.from), f.msg.KeyID, n.currentID())
+	n.log.Info(logx.TagRot, "slave %s holds key_ID %q, this side key_ID %q: rotating now", nodeName(f.from), f.msg.KeyID, n.currentID())
 	n.setInSync(false)
 	return true
 }
@@ -479,7 +483,7 @@ func (n *Node) rotate(ctx context.Context) error {
 			slot = agentproto.SlotQKD
 		}
 		n.send(ctx, slot, propose)
-		deadline := time.Now().Add(2*n.path() + 3*time.Second) // there, dec_keys on the slave's box, back
+		deadline := time.Now().Add(2*n.path() + 3*time.Second) // there, dec_keys on slave's box, back
 		for !accepted {
 			f, ok := n.recv(ctx, deadline)
 			if !ok {
@@ -491,7 +495,7 @@ func (n *Node) rotate(ctx context.Context) error {
 			case f.msg.Type == msgAccept && f.msg.Epoch == epoch:
 				n.log.Error(logx.TagErr, "ACCEPT from %s fails the key confirmation: different key for this key_ID, or forged; ignored", nodeName(f.from))
 			case f.msg.Type == msgReject && f.msg.Epoch == epoch:
-				n.log.Warn(logx.TagRot, "slave %s reports it cannot take key_ID %s: %s (unauthenticated, details in the slave's log)",
+				n.log.Warn(logx.TagRot, "slave %s reports it cannot take key_ID %s: %s (unauthenticated, details in slave's log)",
 					nodeName(f.from), k.ID, rejectName(f.msg.Code))
 			}
 		}
@@ -513,7 +517,7 @@ func (n *Node) rotate(ctx context.Context) error {
 		return fmt.Errorf("local radio: %w", prepErr)
 	}
 
-	// the slave has the key staged when it ACCEPTs, so SWITCH only has to arrive: one path plus a margin
+	// slave has the key staged when it ACCEPTs, so SWITCH only has to arrive: one path plus a margin
 	delay := n.path() + 300*time.Millisecond
 	sw := wireMsg{Type: msgSwitch, Epoch: epoch, Delay: uint16(delay.Milliseconds())}
 	nk.seal(&sw, self)
@@ -543,12 +547,12 @@ func (n *Node) rotate(ctx context.Context) error {
 		if !confirmed && attempt < 4 {
 			again := wireMsg{Type: msgSwitch, Epoch: epoch}
 			nk.seal(&again, self)
-			n.send(ctx, n.ctlSlot(), again) // the slave may still be on the old key, repeat where it can hear
+			n.send(ctx, n.ctlSlot(), again) // slave may still be on the old key, repeat where it can hear
 			n.log.Warn(logx.TagAir, "epoch %d: no SWITCHED over the air under the new key yet, repeating SWITCH via %s", epoch, n.ctlSlot())
 		}
 	}
 	if !confirmed {
-		return fmt.Errorf("epoch %d: switched to key_ID %s but the slave never answered under it", epoch, k.ID)
+		return fmt.Errorf("epoch %d: switched to key_ID %s but slave never answered under it", epoch, k.ID)
 	}
 	n.setInSync(true)
 	if n.opt.Confirm {
@@ -557,7 +561,7 @@ func (n *Node) rotate(ctx context.Context) error {
 		n.send(ctx, agentproto.SlotQKD, act)
 	}
 	n.ok(true)
-	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios in %s, the slave answered over the air under the new key",
+	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios in %s, slave answered over the air under the new key",
 		epoch, k.ID, time.Since(started).Round(time.Millisecond))
 	go n.refreshKMS(ctx)
 	return nil
@@ -566,7 +570,7 @@ func (n *Node) rotate(ctx context.Context) error {
 // Slave
 
 func (n *Node) runSlave(ctx context.Context) error {
-	n.log.Info(logx.TagRot, "waiting for the master's proposals")
+	n.log.Info(logx.TagRot, "waiting for master's proposals")
 	n.hello(ctx)
 	for {
 		deadline := time.Now().Add(time.Minute)
@@ -579,7 +583,7 @@ func (n *Node) runSlave(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if n.next != nil && time.Now().After(n.nextUntil) {
-			n.log.Warn(logx.TagRot, "epoch %d: no SWITCH from the master, key_ID %s dropped", n.next.epoch, n.next.id)
+			n.log.Warn(logx.TagRot, "epoch %d: no SWITCH from master, key_ID %s dropped", n.next.epoch, n.next.id)
 			n.dropNext()
 			n.hello(ctx)
 		}
@@ -672,7 +676,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		if n.next == nil || m.Epoch != n.next.epoch || !n.next.verify(m, f.from) {
 			return
 		}
-		// the master switches Delay after sending; over the radio we heard it one airtime later
+		// master switches Delay after sending; over the radio we heard it one airtime later
 		lag := time.Duration(0)
 		if f.slot != slotUDP {
 			lag = airtime(n.preset(), f.size)
@@ -690,7 +694,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 			return
 		}
 		n.log.Info(logx.TagPSK, "epoch %d: radio switched to key_ID %s (check value %s)", p.epoch, p.id, fp)
-		sleepUntil(time.Now().Add(300*time.Millisecond), ctx.Done()) // let the master's radio finish its own switch before answering under the new key
+		sleepUntil(time.Now().Add(300*time.Millisecond), ctx.Done()) // let master's radio finish its own switch before answering under the new key
 		n.mu.Lock()
 		cur = n.cur
 		n.mu.Unlock()
@@ -702,7 +706,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		n.mu.Unlock()
 		if cur != nil && m.Epoch == cur.epoch && f.slot == agentproto.SlotQKD && cur.verify(m, f.from) {
 			n.ok(true)
-			n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios, the master answered over the air under the new key", cur.epoch, cur.id)
+			n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios, master answered over the air under the new key", cur.epoch, cur.id)
 		}
 	}
 }
@@ -722,7 +726,7 @@ func (n *Node) reject(ctx context.Context, m wireMsg, code byte) {
 	n.send(ctx, n.ctlSlot(), wireMsg{Type: msgReject, Epoch: m.Epoch, Code: code}) // epoch only: a proposed key_ID never goes back in clear
 }
 
-// hello tells the master which key this radio holds, tagged under it so a match cannot be faked; no key, no tag
+// hello tells master which key this radio holds, tagged under it so a match cannot be faked; no key, no tag
 func (n *Node) hello(ctx context.Context) {
 	n.mu.Lock()
 	cur, parked := n.cur, n.parked
@@ -856,7 +860,7 @@ func (n *Node) refreshKMS(ctx context.Context) {
 	} else {
 		n.status.KMS.StoredKeys, n.status.KMS.LastError = st.StoredKeyCount, ""
 		if st.StoredKeyCount > 0 && st.StoredKeyCount < 10 {
-			n.log.Warn(logx.TagKey, "QKD box has only %d keys in stock", st.StoredKeyCount)
+			n.log.Warn(logx.TagKey, "QKD box key buffer down to %d", st.StoredKeyCount)
 		}
 	}
 	n.mu.Unlock()

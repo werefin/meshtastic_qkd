@@ -1,12 +1,26 @@
 ## Meshtastic QKD
 
+<img src="kms/internal/webui/static/eu-cofunded.png" alt="Co-funded by the European Union" height="56">
+
 Fresh keys from two QKD boxes go straight into two LoRa radios every 2 minutes by default. Everything on the radio channel is encrypted under a key that came out of the QKD link minutes ago.
 
 ### Setup per building
 
-Each building has a QKD box, linked to the other building's box by the QKD fiber. A Raspberry Pi Zero 2 W sits on the box's key port, runs `qkdkms` and `qkdradio`, and talks to the box over ETSI GS QKD 014 or SKIP, with mutual TLS 1.3. A Meshtastic radio hangs on the Pi's USB, and the two radios talk over LoRa 868 MHz.
+Each building has a QKD box, linked to the other building's box by the QKD fiber. A Raspberry Pi Zero 2 W sits on the box's keys port, runs `qkdkms` and `qkdradio`, and talks to the box over ETSI GS QKD 014 or SKIP, with mutual TLS 1.3. A Meshtastic radio hangs on the Pi's USB, and the two radios talk over LoRa 868 MHz.
 
 The two Pis share no network: they agree on each key over the radio itself. The key goes into the radio's RAM, so there is no reboot and no flash write, and the key is gone at power-off. The radios keep stock Meshtastic firmware; nothing is installed on them.
+
+### Web interface
+
+One command per Pi, then everything else happens in a browser: setup, certificates, the rotation interval, the service, the radio, the check, the log and messages to the other Pi.
+
+```bash
+sudo ./qkdkms ui                        # installs it, prints its address and a one-time code
+```
+
+The Pi opens its own Wi-Fi, with no internet behind it, so the page works with every network down: join it from a laptop or phone, open `https://10.42.0.1`, type the code once and choose a password. The page is served over TLS 1.3 by a sandboxed, unprivileged process; a root helper does the privileged work from a fixed list of requests. No page shows a key, a key_ID or a check value.
+
+Messages from the page go either to the other Pi only, under the second QKD key, or on the channel, where phones paired to the radios with the Meshtastic app read them and answer; their channel messages show on the page too.
 
 ### Two keys per rotation
 
@@ -34,20 +48,22 @@ Only key_IDs travel, never keys. From the second rotation on, PROPOSE travels en
 | folder | note |
 |---|---|
 | `meshtastic/` | `qkdradio`: talks to the radio over USB, writes keys into its RAM, rewrites them after a radio reboot |
-| `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup; `mockkms`: a simulated pair of QKD boxes for testing |
+| `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup, web interface; `mockkms`: a simulated pair of QKD boxes for testing |
 | `internal/` | shared by both |
 
 ### Commands
 
 ```bash
 ./build.sh                              # binaries for the Pi in dist/arm64
-sudo ./qkdkms setup ...                 # once per Pi, see deploy.md
+sudo ./qkdkms ui                        # web interface, the rest from the browser
+sudo ./qkdkms setup ...                 # or the command line, see deploy.md
 sudo qkdkms check                       # is everything working
 sudo qkdkms status                      # current key, last rotation, the other Pi
 sudo qkdkms interval 5m                 # rotate every 5 minutes instead of 2, same on both Pis
 sudo qkdkms send "hello"                # application message to the other Pi
 sudo qkdkms listen                      # messages from the other Pi
 go test -race ./...
+go run ./kms/internal/webui/preview     # web interface against a simulated Pi, https://localhost:8443
 ```
 
 Hardware, setup, testing without a box and troubleshooting are in [deploy.md](deploy.md). What is protected, how, and the limits are in [security.md](security.md).
