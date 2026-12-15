@@ -27,7 +27,9 @@ const (
 	wireMagic   = "QK"
 	wireVersion = 1
 	macLen      = 16
-	packedUUID  = 0x80
+	packedUUID  = 0x80 // 16 bytes follow, the key_ID is their lowercase UUID form (ETSI 014)
+	packedHex   = 0x40 // low 6 bits bytes follow, the key_ID is their lowercase hex (SKIP keyIds)
+	maxRawID    = 0x3f // a key_ID sent as text has at most 63 characters, the length byte must keep both flag bits clear
 )
 
 var msgNames = map[byte]string{msgPropose: "PROPOSE", msgAccept: "ACCEPT", msgSwitch: "SWITCH", msgSwitched: "SWITCHED", msgActive: "ACTIVE", msgReject: "REJECT", msgHello: "HELLO"}
@@ -122,11 +124,36 @@ func (m wireMsg) verify(k []byte, sender uint32) bool {
 	return hmac.Equal(t[:], m.MAC[:])
 }
 
+// wireID reports whether a key_ID fits the over-the-air format; callers check it before sending
+func wireID(id string) bool {
+	if _, ok := packUUID(id); ok {
+		return true
+	}
+	if _, ok := packHex(id); ok {
+		return true
+	}
+	return len(id) <= maxRawID
+}
+
 func appendID(b []byte, id string) []byte {
 	if raw, ok := packUUID(id); ok {
 		return append(append(b, packedUUID|16), raw...)
 	}
+	if raw, ok := packHex(id); ok {
+		return append(append(b, packedHex|byte(len(raw))), raw...)
+	}
+	if len(id) > maxRawID {
+		return append(b, 0) // never sent, wireID is checked first; an empty key_ID would only fail to match
+	}
 	return append(append(b, byte(len(id))), id...)
+}
+
+func packHex(s string) ([]byte, bool) {
+	if len(s) == 0 || len(s)%2 != 0 || len(s)/2 > maxRawID || s != strings.ToLower(s) {
+		return nil, false
+	}
+	raw, err := hex.DecodeString(s)
+	return raw, err == nil
 }
 
 func readID(b []byte) (string, []byte, error) {
@@ -135,11 +162,18 @@ func readID(b []byte) (string, []byte, error) {
 	}
 	n := int(b[0])
 	b = b[1:]
-	if n&packedUUID != 0 {
-		if n&^packedUUID != 16 || len(b) < 16 {
+	switch {
+	case n&packedUUID != 0:
+		if n != packedUUID|16 || len(b) < 16 {
 			return "", nil, errors.New("bad key_ID")
 		}
 		return unpackUUID(b[:16]), b[16:], nil
+	case n&packedHex != 0:
+		m := n & maxRawID
+		if m == 0 || len(b) < m {
+			return "", nil, errors.New("bad key_ID")
+		}
+		return hex.EncodeToString(b[:m]), b[m:], nil
 	}
 	if len(b) < n {
 		return "", nil, errors.New("bad key_ID")

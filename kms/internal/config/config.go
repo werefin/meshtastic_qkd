@@ -39,6 +39,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 }
 
 type KMS struct {
+	Protocol       string `json:"protocol,omitempty"` // etsi014 (default) or skip
 	URL            string `json:"url"`
 	LocalSAE       string `json:"local_sae_id"`
 	RemoteSAE      string `json:"remote_sae_id"`
@@ -122,8 +123,13 @@ func (c *Config) Validate() error {
 	if c.Role != RoleMaster && c.Role != RoleSlave {
 		bad("role must be %q or %q", RoleMaster, RoleSlave)
 	}
+	switch c.KMS.Protocol {
+	case "", "etsi014", "skip":
+	default:
+		bad("kms.protocol must be etsi014 or skip")
+	}
 	if !strings.HasPrefix(c.KMS.URL, "https://") {
-		bad("kms.url must be the box's https ETSI 014 base, e.g. https://192.168.10.1/api/v1/keys")
+		bad("kms.url must be https: the box's ETSI 014 base, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
 	}
 	if c.KMS.LocalSAE == "" || c.KMS.RemoteSAE == "" {
 		bad("kms.local_sae_id and kms.remote_sae_id are required")
@@ -179,6 +185,9 @@ func (c *Config) KeyMaxAge() time.Duration {
 	}
 	return c.MaxKeyAge.Duration
 }
+
+// UsesSKIP is true when keys come over SKIP rather than ETSI GS QKD 014
+func (c *Config) UsesSKIP() bool { return c.KMS.Protocol == "skip" }
 
 func (c *Config) Secret() []byte {
 	b, _ := hex.DecodeString(c.PairingSecret)

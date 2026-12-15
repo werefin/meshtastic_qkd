@@ -179,24 +179,32 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 15 * time.Second
 	}
+	hc, err := HTTPClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{cfg: cfg, base: strings.TrimSuffix(cfg.URL, "/") + "/" + url.PathEscape(cfg.RemoteSAE), hc: hc}, nil
+}
+
+// HTTPClient is the HTTPS client every key protocol uses towards the box: TLSConfig's rules, no proxy, no redirects
+func HTTPClient(cfg Config) (*http.Client, error) {
 	tc, err := TLSConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Client{
-		cfg:  cfg,
-		base: strings.TrimSuffix(cfg.URL, "/") + "/" + url.PathEscape(cfg.RemoteSAE),
-		hc: &http.Client{
-			Timeout: cfg.Timeout,
-			Transport: &http.Transport{
-				TLSClientConfig:     tc,
-				Proxy:               nil, // never through a proxy taken from the environment
-				IdleConnTimeout:     30 * time.Second,
-				TLSHandshakeTimeout: 10 * time.Second,
-			},
-			// A redirect would carry the client certificate somewhere else
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 15 * time.Second
+	}
+	return &http.Client{
+		Timeout: cfg.Timeout,
+		Transport: &http.Transport{
+			TLSClientConfig:     tc,
+			Proxy:               nil, // never through a proxy taken from the environment
+			IdleConnTimeout:     30 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
 		},
+		// A redirect would carry the client certificate somewhere else
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
 }
 
@@ -397,14 +405,19 @@ func (c *Client) do(ctx context.Context, method, u string, reqBody []byte, out a
 	return resp.StatusCode, nil
 }
 
-func (c *Client) recordTLS(cs *tls.ConnectionState) {
-	info := TLSInfo{
+// InfoOf describes a negotiated session
+func InfoOf(cs *tls.ConnectionState) TLSInfo {
+	return TLSInfo{
 		Version:     tls.VersionName(cs.Version),
 		KeyExchange: cs.CurveID.String(),
 		Cipher:      tls.CipherSuiteName(cs.CipherSuite),
 		PostQuantum: cs.CurveID == tls.X25519MLKEM768 || cs.CurveID == tls.SecP256r1MLKEM768 || cs.CurveID == tls.SecP384r1MLKEM1024,
 		Resumed:     cs.DidResume,
 	}
+}
+
+func (c *Client) recordTLS(cs *tls.ConnectionState) {
+	info := InfoOf(cs)
 	c.mu.Lock()
 	c.tlsInfo = info
 	c.mu.Unlock()

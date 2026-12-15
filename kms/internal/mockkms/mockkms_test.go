@@ -16,6 +16,7 @@ import (
 
 	"meshtastic_qkd/kms/internal/etsi014"
 	"meshtastic_qkd/kms/internal/mockkms"
+	"meshtastic_qkd/kms/internal/skip"
 )
 
 type mock struct {
@@ -237,5 +238,52 @@ func TestTLS12BoxRefused(t *testing.T) {
 	_, err = c.Status(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "protocol version") {
 		t.Fatalf("a TLS 1.2 box must be refused, got %v", err)
+	}
+}
+
+// The SKIP client against the mock's SKIP endpoints, over TLS 1.3 with mutual certificates: capabilities, new key, key by keyId, once only
+func TestSKIPAgainstMock(t *testing.T) {
+	m := start(t, 10)
+	client := func(url, dir, local, remote string) *skip.Client {
+		d := filepath.Join(m.dir, dir)
+		c, err := skip.New(skip.Config{URL: strings.TrimSuffix(url, "/api/v1/keys"), LocalID: local, RemoteID: remote, KeyBits: 256,
+			TLS: etsi014.Config{CertFile: d + "/client.crt", KeyFile: d + "/client.key", CAFile: d + "/ca.crt", VerifyHostname: true, RequirePQ: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a := client(m.urlA, "sae-a", "SAE_A", "SAE_B")
+	b := client(m.urlB, "sae-b", "SAE_B", "SAE_A")
+	ctx := context.Background()
+
+	if st, err := a.Status(ctx); err != nil || st.SourceKME != "SAE_A" || st.StoredKeyCount != -1 {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	if info := a.TLS(); info.Version != "TLS 1.3" || !info.PostQuantum {
+		t.Fatalf("session %s", info)
+	}
+	keys, err := a.EncKeys(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys[0].ID) != 32 {
+		t.Fatalf("SKIP keyId %q is not 32 hex digits", keys[0].ID)
+	}
+	got, err := b.DecKeys(ctx, []string{keys[0].ID, keys[1].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range keys {
+		if !bytes.Equal(got[i].Bytes, keys[i].Bytes) || len(got[i].Bytes) != 32 {
+			t.Fatalf("key %d differs", i)
+		}
+	}
+	if _, err := b.DecKey(ctx, keys[0].ID); err == nil {
+		t.Fatal("a key was delivered twice")
+	}
+	wrong := client(m.urlA, "sae-a", "SAE_A", "SAE_C")
+	if _, err := wrong.Status(ctx); err == nil {
+		t.Fatal("a pairing the provider does not have was accepted")
 	}
 }

@@ -471,6 +471,24 @@ func TestWireRoundTrip(t *testing.T) {
 	if m := (wireMsg{Type: msgPropose, KeyID: "6f1c3b2a-9d4e-4f00-8a11-0123456789ab"}); len(m.encode()) != 45 {
 		t.Fatalf("UUID message is %d bytes, want 45", len(m.encode()))
 	}
+	skip := wireMsg{Type: msgPropose, Epoch: 8, KeyID: "38c0a690b1e44625bcb580624fec701d", AppKeyID: "48c0a690b1e44625bcb580624fec701d"}
+	skip.seal(k, 1)
+	if b := skip.encode(); len(b) != 61 {
+		t.Fatalf("SKIP keyIds take %d bytes, want 61 like two UUIDs", len(b))
+	} else if got, err := decodeMsg(b); err != nil || got.KeyID != skip.KeyID || got.AppKeyID != skip.AppKeyID || !got.verify(k, 1) {
+		t.Fatalf("SKIP keyId round trip: %v %+v", err, got)
+	}
+	for _, id := range []string{strings.Repeat("a", 63), strings.Repeat("ab", 63), "ABCDEF", "abc"} {
+		if !wireID(id) {
+			t.Fatalf("%q should fit", id)
+		}
+		if got, err := decodeMsg((wireMsg{Type: msgHello, KeyID: id}).encode()); err != nil || got.KeyID != id {
+			t.Fatalf("%q did not survive the round trip: %v %q", id, err, got.KeyID)
+		}
+	}
+	if wireID(strings.Repeat("x", 64)) || wireID(strings.Repeat("ab", 64)) {
+		t.Fatal("over-long key_IDs must be refused before sending")
+	}
 	two := wireMsg{Type: msgPropose, Epoch: 7, KeyID: "6f1c3b2a-9d4e-4f00-8a11-0123456789ab", AppKeyID: "7f1c3b2a-9d4e-4f00-8a11-0123456789ab"}
 	two.seal(k, 1)
 	if b := two.encode(); len(b) != 61 {

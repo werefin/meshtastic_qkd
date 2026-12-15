@@ -432,6 +432,12 @@ func (n *Node) rotate(ctx context.Context) error {
 		return fmt.Errorf("enc_keys: %w", err)
 	}
 	k := keys[0]
+	if !wireID(k.ID) || (want == 2 && !wireID(keys[1].ID)) {
+		for _, x := range keys {
+			agentproto.Wipe(x.Bytes)
+		}
+		return fmt.Errorf("the box's key_ID %q is too long to send over the radio", k.ID)
+	}
 	key := k.Bytes
 	var appID string
 	var appKey []byte

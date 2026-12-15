@@ -8,8 +8,9 @@
 config.json
 config.json.bak
 
-# Mock KMS PKI, made by mockkms on first run
+# Mock KMS PKI, made by mockkms on first run; QuKayDee test certificates and keys
 mockkms-pki/
+qukaydee/
 
 # Build output
 /dist/

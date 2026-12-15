@@ -4,7 +4,7 @@
 
 | where | how it is protected |
 |---|---|
-| QKD box to `qkdkms` | mutual TLS 1.3 only, ETSI 014, on the box's key port; post-quantum hybrid key exchange (X25519MLKEM768) whenever the box supports it |
+| QKD box to `qkdkms` | mutual TLS 1.3 only, ETSI 014 or SKIP, on the box's key port; post-quantum hybrid key exchange (X25519MLKEM768) whenever the box supports it |
 | `qkdkms` memory | locked: no swap, no core dump, no ptrace from other processes; the application key stays here |
 | `qkdkms` to `qkdradio` | a private pipe between the two processes |
 | `qkdradio` to the radio | USB |
@@ -27,7 +27,7 @@ An application message is encrypted twice, under two independent QKD keys.
 | an attacker who | gets | because |
 |---|---|---|
 | listens to the radio | ciphertext only | channel key is a QKD key |
-| reads the coordination messages | key_IDs | key_IDs are public in ETSI 014 and useless without the other box's SAE certificate; from the second rotation on, the next key_ID travels encrypted under the current key |
+| reads the coordination messages | key_IDs | key_IDs are public in ETSI 014 and SKIP, and useless without the other box's certificate; from the second rotation on, the next key_ID travels encrypted under the current key |
 | forges or alters a message | nothing | every message carries an HMAC under the new keys |
 | replays a message | nothing | the box hands each key out once, used key_IDs and nonces are remembered |
 | tampers with an application message | nothing | AES-GCM authentication fails, the message is dropped |

@@ -23,7 +23,8 @@ import (
 func cmdSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	role := fs.String("role", "", "master (this Pi's box serves enc_keys, drives rotation) or slave")
-	kmsURL := fs.String("kms", "", "the box's ETSI 014 base URL on its key port, e.g. https://192.168.10.1/api/v1/keys")
+	kmsURL := fs.String("kms", "", "the box on its key port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
+	protocol := fs.String("protocol", "etsi014", "how the box delivers keys: etsi014 or skip")
 	local := fs.String("local-sae", "", "this Pi's SAE ID on its box")
 	remote := fs.String("remote-sae", "", "the other Pi's SAE ID")
 	certFiles := fs.String("certs", "", "comma-separated: client certificate, its key and the CA (PEM), or one .p12/.pfx bundle from the box")
@@ -54,6 +55,9 @@ func cmdSetup(args []string) {
 	c := config.Default(*role)
 	c.Interval.Duration = *interval
 	c.KMS.URL, c.KMS.LocalSAE, c.KMS.RemoteSAE = *kmsURL, *local, *remote
+	if *protocol != "etsi014" {
+		c.KMS.Protocol = *protocol
+	}
 	c.Radio.Device, c.Radio.Channel, c.Radio.ControlChannel = *device, *channel, *control
 	c.Peer, c.PairingSecret = *peer, *secret
 	if *peer != "" {

@@ -32,7 +32,7 @@ Static binaries. The Pi needs no Go, no Python, no Docker.
 
 ### Test without a box
 
-`mockkms` simulates two QKD boxes speaking ETSI 014 over mutual TLS.
+`mockkms` simulates two QKD boxes speaking ETSI 014 and SKIP over mutual TLS.
 
 ```bash
 ./dist/amd64/mockkms -hosts 192.168.1.50      # the laptop's address as the Pis see it
@@ -54,14 +54,10 @@ Copy `qkdkms`, `qkdradio`, `SHA256SUMS` and the certificate bundle to the Pi:
 sha256sum --ignore-missing -c SHA256SUMS
 
 # building A
-sudo ./qkdkms setup -role master \
-    -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B \
-    -certs sae_a.p12 -keyport eth0 -ip 192.168.10.20/24
+sudo ./qkdkms setup -role master -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B -certs sae_a.p12 -keyport eth0 -ip 192.168.10.20/24
 
 # building B
-sudo ./qkdkms setup -role slave \
-    -kms https://192.168.20.1/api/v1/keys -local-sae SAE_B -remote-sae SAE_A \
-    -certs sae_b.p12 -keyport eth0 -ip 192.168.20.20/24
+sudo ./qkdkms setup -role slave -kms https://192.168.20.1/api/v1/keys -local-sae SAE_B -remote-sae SAE_A -certs sae_b.p12 -keyport eth0 -ip 192.168.20.20/24
 ```
 
 Setup installs both binaries, the config, the certificates, a firewall on the key port and the service. Then plug in the radio and the key port cable. The service starts at boot.
@@ -94,7 +90,8 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 |---|---|---|
 | `role` | | `master` or `slave` |
 | `interval` | `10m` | minimum 2m |
-| `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box and the two SAE IDs |
+| `kms.protocol` | `etsi014` | `skip` for a box that delivers keys over SKIP; setup takes `-protocol skip` |
+| `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box (ETSI 014 base URL, or the SKIP address `https://<box>`) and the two IDs (SAE IDs, or SKIP system IDs) |
 | `kms.require_pq_tls` | `false` | refuse a session with the box that lacks the post-quantum key exchange |
 | `radio.channel` | `0` | slot carrying the QKD key |
 | `radio.control_channel` | `1` | slot the Pis coordinate on |
@@ -112,6 +109,7 @@ Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl s
 | QKD box FAIL, timeout | key port cable, `-ip` subnet, box URL |
 | `certificate signed by unknown authority` | `sudo qkdkms certs trust-kms` |
 | `protocol version not supported` | the box offers TLS 1.2 at most; this system requires TLS 1.3, enable it on the box |
+| SKIP box asks for a pre-shared key | TLS with a pre-shared key is not supported; configure the box for certificates over TLS 1.3, as the SKIP draft allows |
 | `KMS answered 401` | certificate CN is not the SAE the box expects |
 | `KMS answered 503` | box has no keys, QKD link down |
 | radio not reachable | USB cable, hub power, `qkdradio list` |

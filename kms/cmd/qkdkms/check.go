@@ -16,7 +16,6 @@ import (
 	"meshtastic_qkd/internal/agentproto"
 	"meshtastic_qkd/kms/internal/certs"
 	"meshtastic_qkd/kms/internal/config"
-	"meshtastic_qkd/kms/internal/etsi014"
 	"meshtastic_qkd/kms/internal/link"
 )
 
@@ -57,7 +56,7 @@ func cmdCheck(args []string) int {
 	}
 
 	// the box
-	if kms, err := etsi014.New(kmsConfig(c)); err != nil {
+	if kms, err := newKeyClient(c); err != nil {
 		line("FAIL", "QKD box", err.Error())
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -69,7 +68,7 @@ func cmdCheck(args []string) int {
 		case err != nil:
 			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in the key port? box address %s?)", err, c.KMS.URL))
 		default:
-			line("OK", "QKD box", fmt.Sprintf("ETSI 014 over mutual TLS: KME %s to %s, %d-bit keys, %d in stock", st.SourceKME, st.TargetKME, st.KeySize, st.StoredKeyCount))
+			line("OK", "QKD box", fmt.Sprintf("%s over mutual TLS: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, stock(st.StoredKeyCount)))
 			if st.KeySize != 0 && st.KeySize != c.KMS.KeyBits {
 				line("WARN", "", fmt.Sprintf("box default is %d bits, qkdkms asks for %d", st.KeySize, c.KMS.KeyBits))
 			}

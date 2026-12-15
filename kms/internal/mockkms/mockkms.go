@@ -221,6 +221,9 @@ func (k *kme) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/keys/{sae}/enc_keys", k.auth(k.encKeys))
 	mux.HandleFunc("GET /api/v1/keys/{sae}/dec_keys", k.auth(k.decKeys))
 	mux.HandleFunc("POST /api/v1/keys/{sae}/dec_keys", k.auth(k.decKeys))
+	mux.HandleFunc("GET /capabilities", k.skipAuth(k.capabilities))
+	mux.HandleFunc("GET /key", k.skipAuth(k.skipNewKey))
+	mux.HandleFunc("GET /key/{keyId}", k.skipAuth(k.skipGetKey))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		etsiError(w, 400, "unknown path or method "+r.Method+" "+r.URL.Path)
 	})
@@ -404,6 +407,76 @@ func (k *kme) decKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	p.mu.Unlock()
 	k.pair.cfg.Log.Info(logx.TagKey, "%s: dec_keys %s<--%s, key_ID %v delivered and deleted", k.id, caller, master, ids)
 	writeJSON(w, 200, map[string]any{"keys": keys})
+}
+
+// SKIP (draft-singh-skip), over the same mutual TLS: the caller is its certificate's CN, keys and keyIds are hex
+
+func (k *kme) skipAuth(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || r.TLS.PeerCertificates[0].Subject.CommonName != k.sae {
+			etsiError(w, 401, "not a system registered at "+k.id)
+			return
+		}
+		h(w, r, k.sae)
+	}
+}
+
+func (k *kme) capabilities(w http.ResponseWriter, _ *http.Request, caller string) {
+	writeJSON(w, 200, map[string]any{"entropy": false, "key": true, "algorithm": "mock QKD", "localSystemID": caller, "remoteSystemID": []string{k.peerSAE}})
+}
+
+func (k *kme) skipNewKey(w http.ResponseWriter, r *http.Request, caller string) {
+	p := k.pair
+	if r.URL.Query().Get("remoteSystemID") != k.peerSAE {
+		etsiError(w, 400, "unknown remoteSystemID")
+		return
+	}
+	size := 256
+	if v := r.URL.Query().Get("size"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 64 || n > 1024 || n%8 != 0 {
+			etsiError(w, 400, "size must be a multiple of 8 between 64 and 1024")
+			return
+		}
+		size = n
+	}
+	per := (size + p.cfg.KeySize - 1) / p.cfg.KeySize
+	p.mu.Lock()
+	p.expire()
+	if p.stock < per {
+		p.mu.Unlock()
+		etsiError(w, 503, "keys exhausted")
+		return
+	}
+	p.stock -= per
+	key := make([]byte, size/8)
+	rand.Read(key)
+	var raw [16]byte
+	rand.Read(raw[:])
+	id := hex.EncodeToString(raw[:])
+	p.reserved[id] = reservation{master: caller, slave: k.peerSAE, key: key, at: time.Now()}
+	p.issued++
+	p.mu.Unlock()
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s-->%s, %d bits, keyId %s", k.id, caller, k.peerSAE, size, id)
+	writeJSON(w, 200, map[string]string{"keyId": id, "key": hex.EncodeToString(key)})
+}
+
+func (k *kme) skipGetKey(w http.ResponseWriter, r *http.Request, caller string) {
+	p := k.pair
+	id, master := r.PathValue("keyId"), r.URL.Query().Get("remoteSystemID")
+	p.mu.Lock()
+	p.expire()
+	res, ok := p.reserved[id]
+	if !ok || res.master != master || res.slave != caller {
+		p.mu.Unlock()
+		etsiError(w, 400, "key not found")
+		return
+	}
+	delete(p.reserved, id)
+	p.fetched++
+	p.mu.Unlock()
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s<--%s, keyId %s delivered and deleted", k.id, caller, master, id)
+	writeJSON(w, 200, map[string]string{"keyId": id, "key": hex.EncodeToString(res.key)})
 }
 
 func etsiError(w http.ResponseWriter, code int, msg string, details ...map[string]any) {

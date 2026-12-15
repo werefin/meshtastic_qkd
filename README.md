@@ -4,7 +4,7 @@ Fresh keys from two QKD boxes go straight into two LoRa radios every few minutes
 
 ### Setup per building
 
-Each building has a QKD box, linked to the other building's box by the QKD fiber. A Raspberry Pi Zero 2 W sits on the box's key port, runs `qkdkms` and `qkdradio`, and talks to the box over ETSI 014 with mutual TLS. A Meshtastic radio hangs on the Pi's USB, and the two radios talk over LoRa 868 MHz.
+Each building has a QKD box, linked to the other building's box by the QKD fiber. A Raspberry Pi Zero 2 W sits on the box's key port, runs `qkdkms` and `qkdradio`, and talks to the box over ETSI GS QKD 014 or SKIP, with mutual TLS 1.3. A Meshtastic radio hangs on the Pi's USB, and the two radios talk over LoRa 868 MHz.
 
 The two Pis share no network: they agree on each key over the radio itself. The key goes into the radio's RAM, so there is no reboot and no flash write, and the key is gone at power-off. The radios keep stock Meshtastic firmware; nothing is installed on them.
 

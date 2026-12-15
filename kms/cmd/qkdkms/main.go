@@ -22,6 +22,7 @@ import (
 	"meshtastic_qkd/kms/internal/config"
 	"meshtastic_qkd/kms/internal/etsi014"
 	"meshtastic_qkd/kms/internal/link"
+	"meshtastic_qkd/kms/internal/skip"
 )
 
 const defaultConfig = "/etc/qkdkms/config.json"
@@ -111,6 +112,34 @@ func kmsConfig(c *config.Config) etsi014.Config {
 	}
 }
 
+// keyClient is the QKD box, over ETSI GS QKD 014 or SKIP
+type keyClient interface {
+	link.KeySource
+	TLS() etsi014.TLSInfo
+}
+
+func newKeyClient(c *config.Config) (keyClient, error) {
+	if c.UsesSKIP() {
+		return skip.New(skip.Config{URL: c.KMS.URL, LocalID: c.KMS.LocalSAE, RemoteID: c.KMS.RemoteSAE, TLS: kmsConfig(c), KeyBits: c.KMS.KeyBits})
+	}
+	return etsi014.New(kmsConfig(c))
+}
+
+func protocolName(c *config.Config) string {
+	if c.UsesSKIP() {
+		return "SKIP"
+	}
+	return "ETSI 014"
+}
+
+// stock reads the box's key count; SKIP does not report one
+func stock(n int) string {
+	if n < 0 {
+		return "key stock not reported"
+	}
+	return fmt.Sprintf("%d keys in stock", n)
+}
+
 func radioBinary(c *config.Config) string {
 	if c.Radio.Binary != "" {
 		return c.Radio.Binary
@@ -160,7 +189,7 @@ func cmdRun(args []string) int {
 		log.Warn(logx.TagCfg, "radio.storage is flash: every rotation writes the radio's flash, keys rest there and the flash wears")
 	}
 
-	kms, err := etsi014.New(kmsConfig(c))
+	kms, err := newKeyClient(c)
 	if err != nil {
 		log.Error(logx.TagTLS, "%v", err)
 		return 1
@@ -169,7 +198,7 @@ func cmdRun(args []string) int {
 	if st, err := kms.Status(sctx); err != nil {
 		log.Warn(logx.TagKey, "QKD box not reachable yet: %v (retried at every rotation)", err)
 	} else {
-		log.Info(logx.TagKey, "QKD box %s to %s, %d-bit keys, %d in stock", st.SourceKME, st.TargetKME, st.KeySize, st.StoredKeyCount)
+		log.Info(logx.TagKey, "QKD box over %s: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, stock(st.StoredKeyCount))
 		if t := kms.TLS(); t.PostQuantum {
 			log.Info(logx.TagTLS, "session with the box: %s", t)
 		} else {
@@ -293,7 +322,7 @@ func cmdStatus(args []string) {
 		}
 	}
 	fmt.Printf("other Pi      %s\n", peer)
-	box := fmt.Sprintf("%d keys in stock", s.KMS.StoredKeys)
+	box := stock(s.KMS.StoredKeys)
 	if s.KMS.LastError != "" {
 		box += ", last error: " + s.KMS.LastError
 	}
