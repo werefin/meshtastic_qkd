@@ -718,7 +718,7 @@ func (a *Agent) settle(ctx context.Context, s *radio.Session, key []byte, keyID 
 		if a.cfg.Storage == StorageFlash || !a.isTxOpen() {
 			where = "RAM and flash"
 		}
-		ev.Detail = fmt.Sprintf("no reboot: same serial session %s after the write, key still active, in %s", a.cfg.Settle, where)
+		ev.Detail = fmt.Sprintf("no reboot, still held %s after the write, %s", a.cfg.Settle, where)
 	}
 	if ev.OK {
 		a.log.Info(logx.TagOK, "key_ID %s: %s", keyID, ev.Detail)

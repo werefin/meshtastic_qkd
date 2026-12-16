@@ -107,13 +107,16 @@ func runAgent(args []string) {
 			var c agentproto.Command
 			line := sc.Bytes()
 			err := json.Unmarshal(line, &c)
-			agentproto.Wipe(line) // the raw line held the key in base64
+			agentproto.Wipe(line) // raw line held the key in base64
 			if err != nil {
 				emit(agentproto.Event{Ev: agentproto.EvReply, Err: "bad command line"})
 				continue
 			}
 			emit(a.Handle(ctx, c))
 			agentproto.Wipe(c.Key)
+		}
+		if err := sc.Err(); err != nil { // e.g. a command line over 64 KiB: stop, park the radio, qkdkms starts a fresh agent
+			log.Error(logx.TagErr, "reading commands from qkdkms: %v", err)
 		}
 		close(eof) // qkdkms gone: nobody guards the key any more
 	}()
@@ -159,14 +162,14 @@ func runInfo(args []string) {
 		json.NewEncoder(os.Stdout).Encode(ri)
 		return
 	}
-	fmt.Printf("device       %s\nnode         %s\nfirmware     %s\nhardware     %s\n", ri.Device, ri.Node, ri.Firmware, ri.Hardware)
-	fmt.Printf("lora         region %s, preset %s, slot %d\n", ri.Region, ri.Preset, ri.LoRaSlot)
-	fmt.Printf("primary      %q\nqkd channel  %d %q, key check value %s\nbluetooth    %s\n", ri.PrimaryName, ri.Channel, ri.ChannelName, ri.KeyFP, ri.Bluetooth)
+	fmt.Printf("device: %s\nnode: %s\nfirmware: %s\nhardware: %s\n", ri.Device, ri.Node, ri.Firmware, ri.Hardware)
+	fmt.Printf("lora: region %s, preset %s, slot %d\n", ri.Region, ri.Preset, ri.LoRaSlot)
+	fmt.Printf("primary: %q\nqkd channel: %d %q, key check value %s\nbluetooth: %s\n", ri.PrimaryName, ri.Channel, ri.ChannelName, ri.KeyFP, ri.Bluetooth)
 	for _, p := range ri.Problems {
-		fmt.Printf("PROBLEM      %s\n", p)
+		fmt.Printf("problem: %s\n", p)
 	}
 	for _, w := range ri.Warnings {
-		fmt.Printf("warning      %s\n", w)
+		fmt.Printf("warning: %s\n", w)
 	}
 }
 

@@ -1,5 +1,5 @@
-// Package logx writes the one log line format:
-// 2026/12/13 11:53:53.950123 [INFO] KMS[812] [KEY] enc_keys gave key_ID 9f1c... (256 bits)
+// Package logx writes the one log line format, [INFO] KMS [KEY] epoch 3: key_ID 9f1c... from the box, with a timestamp in front
+// unless the journal, which stamps every line itself, is the output
 package logx
 
 import (
@@ -31,22 +31,27 @@ const (
 const timeFormat = "2006/01/02 15:04:05.000000"
 
 type Logger struct {
-	role string
-	id   string
-	mu   *sync.Mutex // shared by every Logger derived with With, so lines never interleave
-	w    io.Writer
+	role  string
+	id    string
+	stamp bool        // false under the journal, which has its own time on every line
+	mu    *sync.Mutex // shared by every Logger derived with With, so lines never interleave
+	w     io.Writer
 }
 
-// New logs to stderr: under systemd that is the journal
-func New(role, id string) *Logger { return To(os.Stderr, role, id) }
+// New logs to stderr: under systemd that is the journal, then lines carry no time of their own
+func New(role, id string) *Logger {
+	l := To(os.Stderr, role, id)
+	l.stamp = os.Getenv("JOURNAL_STREAM") == ""
+	return l
+}
 
 func To(w io.Writer, role, id string) *Logger {
-	return &Logger{role: strings.ToUpper(role), id: id, mu: &sync.Mutex{}, w: w}
+	return &Logger{role: strings.ToUpper(role), id: id, stamp: true, mu: &sync.Mutex{}, w: w}
 }
 
 // With returns a Logger for another role that shares this one's output and lock
 func (l *Logger) With(role, id string) *Logger {
-	return &Logger{role: strings.ToUpper(role), id: id, mu: l.mu, w: l.w}
+	return &Logger{role: strings.ToUpper(role), id: id, stamp: l.stamp, mu: l.mu, w: l.w}
 }
 
 func (l *Logger) Info(tag, format string, args ...any)  { l.write("INFO", tag, format, args...) }
@@ -54,14 +59,21 @@ func (l *Logger) Warn(tag, format string, args ...any)  { l.write("WARN", tag, f
 func (l *Logger) Error(tag, format string, args ...any) { l.write("ERROR", tag, format, args...) }
 
 func (l *Logger) write(level, tag, format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	tagPart := ""
-	if tag != "" {
-		tagPart = "[" + tag + "] "
+	var b strings.Builder
+	if l.stamp {
+		b.WriteString(time.Now().Format(timeFormat) + " ")
 	}
+	b.WriteString("[" + level + "] " + l.role)
+	if l.id != "" {
+		b.WriteString("[" + l.id + "]")
+	}
+	if tag != "" {
+		b.WriteString(" [" + tag + "]")
+	}
+	b.WriteString(" " + fmt.Sprintf(format, args...) + "\n")
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fmt.Fprintf(l.w, "%s [%s] %s[%s] %s%s\n", time.Now().Format(timeFormat), level, l.role, l.id, tagPart, msg)
+	io.WriteString(l.w, b.String())
 }
 
 // Discard is a Logger that writes nowhere, for tests

@@ -112,7 +112,7 @@ sudo qkdkms listen          # on the other
 After each rotation the log shows that the radio did not reboot:
 
 ```
-[OK] key_ID 4ce667fd-...: no reboot: same serial session 15s after the write, key still active, in RAM only, flash untouched
+[INFO] RADIO[4C5A0A2C4A3FBACB] [OK] key_ID 4ce667fd-...: no reboot, still held 15s after the write, RAM only, flash untouched
 ```
 
 Stop the service before using the Meshtastic CLI on the radio: `sudo systemctl stop qkdkms`.

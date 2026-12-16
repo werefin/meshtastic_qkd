@@ -48,7 +48,7 @@ func cmdCerts(args []string) {
 			die("%v", err)
 		}
 		fmt.Printf("private key made on this Pi: %s (never leaves it)\n\n%s\n", filepath.Join(c.CertsDir, certs.ClientKey), csr)
-		fmt.Printf("Have the QKD box's CA sign %s for SAE %s (client authentication), then:\n  sudo qkdkms certs import <signed.crt> [ca.crt]\n",
+		fmt.Printf("Have the QKD box's CA sign %s for SAE %s (client authentication), then: sudo qkdkms certs import <signed.crt> [ca.crt]\n",
 			filepath.Join(c.CertsDir, certs.ClientCSR), c.KMS.LocalSAE)
 	case "import":
 		if err := importCerts(c, fs.Args(), *passFile, o); err != nil {
@@ -107,13 +107,13 @@ func importCerts(c *config.Config, files []string, passFile string, o certs.Owne
 	if err != nil {
 		return err
 	}
-	fmt.Printf("client certificate  %s\n  issued by         %s\n  valid until       %s\n  SHA-256           %s\n",
+	fmt.Printf("client certificate: %s\nissued by: %s\nvalid until: %s\nSHA-256: %s\n",
 		r.Subject, r.Issuer, r.NotAfter.Format(time.DateOnly), r.SHA256)
 	for _, ca := range r.CAs {
-		fmt.Printf("trusted CA          %s\n", ca)
+		fmt.Printf("trusted CA: %s\n", ca)
 	}
 	for _, w := range r.Warnings {
-		fmt.Printf("warning             %s\n", w)
+		fmt.Printf("warning: %s\n", w)
 	}
 	return nil
 }
@@ -129,7 +129,7 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs
 	}
 	fmt.Printf("%s presents:\n", c.KMS.URL)
 	for i, cert := range chain {
-		fmt.Printf("  [%d] %s\n      issued by %s, valid until %s\n      SHA-256 %s\n", i, cert.Subject, cert.Issuer, cert.NotAfter.Format(time.DateOnly), certs.Fingerprint(cert))
+		fmt.Printf("[%d] %s, issued by %s, valid until %s, SHA-256 %s\n", i, cert.Subject, cert.Issuer, cert.NotAfter.Format(time.DateOnly), certs.Fingerprint(cert))
 	}
 	anchor := chain[len(chain)-1]
 	if expect != "" && normFP(expect) != normFP(certs.Fingerprint(anchor)) {
@@ -183,18 +183,18 @@ func normFP(s string) string {
 func showCerts(c *config.Config) {
 	r, err := certs.Inspect(c.CertsDir)
 	if err != nil {
-		fmt.Printf("client certificate  none (%v)\n", err)
+		fmt.Printf("client certificate: none (%v)\n", err)
 	} else {
-		fmt.Printf("client certificate  %s\n  issued by         %s\n  valid until       %s\n", r.Subject, r.Issuer, r.NotAfter.Format(time.DateOnly))
+		fmt.Printf("client certificate: %s\nissued by: %s\nvalid until: %s\n", r.Subject, r.Issuer, r.NotAfter.Format(time.DateOnly))
 	}
 	key := filepath.Join(c.CertsDir, certs.ClientKey)
 	if st, err := os.Stat(key); err == nil {
-		fmt.Printf("private key         %s, mode %o\n", key, st.Mode().Perm())
+		fmt.Printf("private key: %s, mode %o\n", key, st.Mode().Perm())
 	}
 	if b, err := os.ReadFile(filepath.Join(c.CertsDir, certs.CACert)); err == nil {
-		fmt.Printf("trusted CAs         %d in %s\n", strings.Count(string(b), "BEGIN CERTIFICATE"), filepath.Join(c.CertsDir, certs.CACert))
+		fmt.Printf("trusted CAs: %d in %s\n", strings.Count(string(b), "BEGIN CERTIFICATE"), filepath.Join(c.CertsDir, certs.CACert))
 	} else {
-		fmt.Println("trusted CAs         none, run: sudo qkdkms certs trust-kms")
+		fmt.Println("trusted CAs: none, run: sudo qkdkms certs trust-kms")
 	}
 }
 

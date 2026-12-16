@@ -32,7 +32,7 @@ func main() {
 	admin := flag.String("admin", "127.0.0.1:8080", "admin HTTP (link down/up, eavesdropper), keep it on localhost")
 	flag.Parse()
 
-	log := logx.New("MOCKKMS", fmt.Sprint(os.Getpid()))
+	log := logx.New("MOCKKMS", "")
 	pki := mockkms.PKI{Dir: *dir}
 	hostList := strings.Split(*hosts, ",")
 	if err := pki.Ensure(hostList, *saeA, *saeB); err != nil {

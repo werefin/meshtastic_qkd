@@ -4,7 +4,7 @@
 const $ = id => document.getElementById(id);
 const HEADERS = { "Content-Type": "application/json", "X-QKD-UI": "1" };
 let skew = 0, view = null, signed = false, firstMode = false;
-let listenCtl = null, logsCtl = null, logsPaused = false, pollTimer = null;
+let listenCtl = null, logsCtl = null, logsPaused = false, watchCtl = null;
 const seen = new Set();
 
 class SignedOut extends Error {}
@@ -201,16 +201,19 @@ $("logout").addEventListener("click", async () => {
   showSignin(false);
 });
 
-// status: asked every 3 s while the tab is visible, the countdown ticks locally
+// status: one stream from the Pi while the tab is visible, closed when hidden; countdown ticks locally
 async function poll() {
-  clearTimeout(pollTimer);
-  if (!signed) return;
-  if (!document.hidden) {
-    try { render(await opData("status")); } catch (e) { if (e instanceof SignedOut) return; }
-  }
-  pollTimer = setTimeout(poll, 3000);
+  if (!signed || document.hidden || watchCtl) return;
+  watchCtl = new AbortController();
+  try {
+    await op("watch", {}, { signal: watchCtl.signal, data: render });
+  } catch (e) { /* closed, hidden or signed out */ }
+  watchCtl = null;
+  if (signed && !document.hidden) setTimeout(poll, 3000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && signed) poll(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { if (watchCtl) watchCtl.abort(); } else if (signed) poll();
+});
 
 function state(v) {
   const st = v.status || {};
@@ -564,7 +567,7 @@ $("logs-clear").addEventListener("click", () => { $("logs-out").textContent = ""
 function stopStreams() {
   stopLogs();
   if (listenCtl) { listenCtl.abort(); listenCtl = null; }
-  clearTimeout(pollTimer);
+  if (watchCtl) watchCtl.abort();
 }
 
 // password

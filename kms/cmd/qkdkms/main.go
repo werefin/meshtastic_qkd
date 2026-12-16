@@ -185,7 +185,7 @@ func cmdRun(args []string) int {
 	path := fs.String("config", defaultConfig, "config file")
 	fs.Parse(args)
 	c := load(*path)
-	log := logx.New("KMS", strconv.Itoa(os.Getpid()))
+	log := logx.New("KMS", "")
 
 	if locked, err := harden.Process(); err != nil {
 		log.Warn(logx.TagCfg, "hardening: %v", err)
@@ -331,21 +331,21 @@ func cmdStatus(args []string) {
 		}
 		return fmt.Sprintf("%s (%s ago)", t.Format("15:04:05"), time.Since(*t).Round(time.Second))
 	}
-	fmt.Printf("role          %s\n", s.Role)
+	fmt.Printf("role: %s\n", s.Role)
 	if s.KeyID != "" {
-		fmt.Printf("key           key_ID %s, check value %s, epoch %d, active since %s\n", s.KeyID, s.KeyFP, s.Epoch, ago(s.ActivatedAt))
+		fmt.Printf("key: key_ID %s, check value %s, epoch %d, active since %s\n", s.KeyID, s.KeyFP, s.Epoch, ago(s.ActivatedAt))
 	} else {
-		fmt.Printf("key           none yet\n")
+		fmt.Printf("key: none yet\n")
 	}
 	if s.Parked {
-		fmt.Printf("              PARKED on a random key: no rotation succeeded within max_key_age (fail closed)\n")
+		fmt.Printf("parked: on a random key, no rotation succeeded within max_key_age (fail closed)\n")
 	}
 	if s.NextRotation != nil && s.Role == config.RoleMaster {
-		fmt.Printf("next          %s\n", s.NextRotation.Format("15:04:05"))
+		fmt.Printf("next: %s\n", s.NextRotation.Format("15:04:05"))
 	}
-	fmt.Printf("rotations     %d ok, %d failed, last ok %s\n", s.Rotations, s.Failures, ago(s.LastOK))
+	fmt.Printf("rotations: %d ok, %d failed, last ok %s\n", s.Rotations, s.Failures, ago(s.LastOK))
 	if s.LastError != "" {
-		fmt.Printf("last error    %s\n", s.LastError)
+		fmt.Printf("last error: %s\n", s.LastError)
 	}
 	peer := "not heard yet"
 	if s.Peer.Node != "" {
@@ -354,26 +354,26 @@ func cmdStatus(args []string) {
 			peer += ", in step: last rotation confirmed over the air under the new key"
 		}
 	}
-	fmt.Printf("other Pi      %s\n", peer)
+	fmt.Printf("other Pi: %s\n", peer)
 	box := keyBuffer(s.KMS.StoredKeys)
 	if s.KMS.LastError != "" {
 		box += ", last error: " + s.KMS.LastError
 	}
-	fmt.Printf("QKD box       %s\n", box)
+	fmt.Printf("QKD box: %s\n", box)
 	if r := s.Radio; r != nil {
-		fmt.Printf("radio         %s firmware %s, %s %s, QKD channel %d, control channel %d, bluetooth %s, storage %s\n",
+		fmt.Printf("radio: %s firmware %s, %s %s, QKD channel %d, control channel %d, bluetooth %s, storage %s\n",
 			r.Node, r.Firmware, r.Region, r.Preset, r.Channel, r.Control, r.Bluetooth, r.Storage)
 		for _, p := range r.Problems {
-			fmt.Printf("  PROBLEM     %s\n", p)
+			fmt.Printf("problem: %s\n", p)
 		}
 	}
 	if s.Last != "" {
-		fmt.Printf("radio event   %s\n", s.Last)
+		fmt.Printf("radio event: %s\n", s.Last)
 	}
 	if s.AppKeyID != "" {
-		fmt.Printf("app key       key_ID %s, for qkdkms send / listen\n", s.AppKeyID)
+		fmt.Printf("app key: key_ID %s, for qkdkms send / listen\n", s.AppKeyID)
 	}
-	fmt.Printf("updated       %s\n", ago(&s.Updated))
+	fmt.Printf("updated: %s\n", ago(&s.Updated))
 }
 
 func isRoot() bool { return os.Geteuid() == 0 }

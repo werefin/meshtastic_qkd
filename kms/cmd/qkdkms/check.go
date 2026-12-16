@@ -30,7 +30,10 @@ func cmdCheck(args []string) int {
 		if state == "FAIL" {
 			failed++
 		}
-		fmt.Printf("[%-4s] %-12s %s\n", state, what, detail)
+		if what != "" {
+			detail = what + ": " + detail
+		}
+		fmt.Printf("[%s] %s\n", state, detail)
 	}
 
 	c, err := config.Load(*path)
