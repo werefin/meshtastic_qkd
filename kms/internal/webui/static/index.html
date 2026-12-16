@@ -35,7 +35,7 @@
 </section>
 <div class="cols two">
   <section class="box"><h3>Rotation</h3><dl id="ir-rot"></dl></section>
-  <section class="box"><h3>Other Pi</h3><dl id="ir-peer"></dl></section>
+  <section class="box"><h3 id="peer-title">Other Pi</h3><dl id="ir-peer"></dl></section>
   <section class="box"><h3>QKD box</h3><dl id="ir-box"></dl></section>
   <section class="box"><h3>Radio</h3><dl id="ir-radio"></dl><div id="radio-notes"></div></section>
 </div>
@@ -57,12 +57,15 @@
     <div class="choice">
       <label><input type="radio" name="role" value="master"><span><b>Master</b></span></label>
       <label><input type="radio" name="role" value="slave"><span><b>Slave</b></span></label>
+      <label><input type="radio" name="role" value="bench"><span><b>Bench</b></span></label>
     </div>
     <div class="grid">
       <label>Protocol<select id="f-protocol"><option value="etsi014">ETSI GS QKD 014</option><option value="skip">SKIP</option></select></label>
       <label class="wide">QKD box<input id="f-kms" class="mono" placeholder="https://192.168.10.1/api/v1/keys" spellcheck="false"></label>
       <label>Local SAE ID<input id="f-local" class="mono" spellcheck="false"></label>
       <label>Remote SAE ID<input id="f-remote" class="mono" spellcheck="false"></label>
+      <label>Radio<select id="f-device"><option value="auto">auto</option></select></label>
+      <label id="f-device2-row" hidden>Second radio<select id="f-device2"></select></label>
       <label>Keys port<select id="f-keysport"><option value="">none</option></select></label>
       <label>Address<input id="f-ip" class="mono" placeholder="DHCP" spellcheck="false"></label>
       <div class="field wide"><span class="lbl">Certificates</span><span class="file"><input id="f-files" type="file" multiple accept=".p12,.pfx,.pem,.crt,.cer,.key,.der" hidden><span class="file-name none" id="f-files-name"></span><button type="button" class="file-btn">Choose</button></span></div>
@@ -74,7 +77,6 @@
       <div class="grid">
         <label>Interval<input id="f-interval" class="mono" placeholder="2m" spellcheck="false"></label>
         <label>Park after<input id="f-maxage" class="mono" placeholder="3 x interval" spellcheck="false"></label>
-        <label>Radio<select id="f-device"><option value="auto">auto</option></select></label>
         <label>QKD slot<input id="f-channel" type="number" min="0" max="7"></label>
         <label>Control slot<input id="f-control" type="number" min="0" max="7"></label>
         <label>Hop limit<input id="f-hops" type="number" min="0" max="7"></label>
@@ -158,7 +160,6 @@
 
 </div>
 </main>
-<div class="eu"><img src="/eu-cofunded.png" alt="Co-funded by the European Union"></div>
 
 </body>
 </html>

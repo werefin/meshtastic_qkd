@@ -179,8 +179,11 @@ func (n *Node) Run(ctx context.Context) error {
 		n.log.Warn(logx.TagPSK, "control channel: %v", err)
 	}
 	go n.ageWatch(ctx)
-	if n.opt.Role == "master" {
+	switch n.opt.Role {
+	case "master":
 		return n.runMaster(ctx)
+	case "bench":
+		return n.runBench(ctx)
 	}
 	return n.runSlave(ctx)
 }
@@ -563,6 +566,83 @@ func (n *Node) rotate(ctx context.Context) error {
 	n.ok(true)
 	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios in %s, slave answered over the air under the new key",
 		epoch, k.ID, time.Since(started).Round(time.Millisecond))
+	go n.refreshKMS(ctx)
+	return nil
+}
+
+// Bench: one Pi, one box, two or more radios behind a Fanout; no other Pi to agree with, the Pi writes each key into all of them
+
+func (n *Node) runBench(ctx context.Context) error {
+	failures := 0
+	for {
+		err := n.rotateBench(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		wait := n.opt.Interval
+		if err != nil {
+			failures++
+			wait = min(30*time.Second<<min(failures-1, 5), n.opt.Interval)
+			n.fail(err)
+			n.log.Error(logx.TagErr, "rotation failed: %v; retry in %s", err, wait)
+		} else {
+			failures = 0
+		}
+		due := time.Now().Add(wait)
+		n.setNext(due)
+		if !sleepUntil(due, ctx.Done()) {
+			return ctx.Err()
+		}
+	}
+}
+
+func (n *Node) rotateBench(ctx context.Context) error {
+	started := time.Now()
+	n.lastRotate = started
+	epoch := n.nextEpoch()
+	want := 1
+	if n.opt.AppLayer {
+		want = 2
+	}
+	keys, err := n.kms.EncKeys(ctx, want)
+	if err != nil {
+		n.setKMSError(err)
+		return fmt.Errorf("enc_keys: %w", err)
+	}
+	k := keys[0]
+	var appID string
+	var appKey []byte
+	if want == 2 {
+		appID, appKey = keys[1].ID, keys[1].Bytes
+	}
+	nk := newKey(epoch, k.ID, k.Bytes, appID, appKey)
+	n.log.Info(logx.TagKey, "epoch %d: enc_keys gave key_ID %s (%d bits, check value %s)%s, writing it into every radio of this Pi",
+		epoch, k.ID, len(k.Bytes)*8, agentproto.Fingerprint(k.Bytes), appNote(appID, appKey))
+	if err := n.radio.Prepare(ctx, k.Bytes, k.ID, uint64(epoch)); err != nil {
+		n.radio.Abort(context.Background())
+		nk.wipe()
+		return fmt.Errorf("radios: %w", err)
+	}
+	fp, ferr := n.radio.Fire(ctx)
+	n.activate(nk)
+	if ferr != nil {
+		return fmt.Errorf("epoch %d: a radio did not take key_ID %s: %w (held, written when the radio is back)", epoch, k.ID, ferr)
+	}
+	n.mu.Lock()
+	if f, ok := n.radio.(interface {
+		Others() []*agentproto.RadioInfo
+	}); ok {
+		if o := f.Others(); len(o) > 0 && o[0] != nil {
+			now := time.Now()
+			n.status.Peer.Node, n.status.Peer.LastHeard = o[0].Node, &now
+		}
+	}
+	n.inSync = true
+	n.status.Peer.InStep = true
+	n.mu.Unlock()
+	n.ok(true)
+	n.log.Info(logx.TagOK, "epoch %d: key_ID %s (check value %s) active on every radio of this Pi in %s",
+		epoch, k.ID, fp, time.Since(started).Round(time.Millisecond))
 	go n.refreshKMS(ctx)
 	return nil
 }

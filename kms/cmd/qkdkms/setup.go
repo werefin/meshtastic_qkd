@@ -22,7 +22,7 @@ import (
 // and the service. Run again, it keeps the config and changes only what the flags given say; the previous one is kept as config.json.bak
 func cmdSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
-	role := fs.String("role", "", "master (this Pi's box serves enc_keys, drives rotation) or slave")
+	role := fs.String("role", "", "master (this Pi's box serves enc_keys, drives rotation), slave, or bench (one box, two radios on this Pi)")
 	kmsURL := fs.String("kms", "", "the box on its keys port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
 	protocol := fs.String("protocol", "etsi014", "how the box delivers keys: etsi014 or skip")
 	local := fs.String("local-sae", "", "this Pi's SAE ID on its box")
@@ -38,6 +38,7 @@ func cmdSetup(args []string) {
 	channel := fs.Int("channel", 0, "radio channel slot carrying the QKD key (0 = primary)")
 	control := fs.Int("control-channel", 1, "radio channel slot the two Pis coordinate on")
 	device := fs.String("device", "auto", "radio serial device, auto finds the one attached")
+	device2 := fs.String("device2", "", "bench only: the second radio's serial device (qkdradio list)")
 	hops := fs.Int("hop-limit", 0, "0 when the two radios hear each other directly, 1 to 3 only with relays between the buildings")
 	requirePQ := fs.Bool("require-pq", false, "refuse a TLS session with the box that lacks the post-quantum key exchange")
 	appLayer := fs.Bool("app-layer", true, "a second QKD key per rotation for qkdkms send / listen")
@@ -99,6 +100,9 @@ func cmdSetup(args []string) {
 	}
 	if given["device"] {
 		c.Radio.Device = *device
+	}
+	if given["device2"] {
+		c.Radio.Device2 = *device2
 	}
 	if given["channel"] {
 		c.Radio.Channel = *channel

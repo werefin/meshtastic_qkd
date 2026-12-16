@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -164,9 +165,9 @@ func radioBinary(c *config.Config) string {
 	return "/usr/local/bin/qkdradio"
 }
 
-func agentArgs(c *config.Config) []string {
+func agentArgs(c *config.Config, device string) []string {
 	return []string{"agent",
-		"-device", c.Radio.Device,
+		"-device", device,
 		"-channel", strconv.Itoa(c.Radio.Channel),
 		"-channel-name", c.Radio.ChannelName,
 		"-control", strconv.Itoa(c.Radio.ControlChannel),
@@ -221,23 +222,42 @@ func cmdRun(args []string) int {
 		}
 	}
 
-	radio := link.NewProcRadio(radioBinary(c), agentArgs(c), log)
+	// one radio agent per radio: one for master and slave, two on a bench, behind a fan-out that writes each key into both
+	devices := []string{c.Radio.Device}
+	if c.Role == config.RoleBench {
+		devices = append(devices, c.Radio.Device2)
+	}
+	var procs []*link.ProcRadio
+	var radios []link.Radio
+	for _, d := range devices {
+		p := link.NewProcRadio(radioBinary(c), agentArgs(c, d), log)
+		procs, radios = append(procs, p), append(radios, p)
+	}
+	var radio link.Radio = procs[0]
+	if len(radios) > 1 {
+		radio = link.NewFanout(radios...)
+	}
 	node := link.New(link.Options{
 		Role: c.Role, Interval: c.Interval.Duration, MaxKeyAge: c.KeyMaxAge(), Confirm: true, AppLayer: c.AppLayerOn(), Hops: c.Radio.HopLimit,
 		ControlKey: link.ControlKey(c.KMS.LocalSAE, c.KMS.RemoteSAE, c.Secret()),
 		Peer:       c.Peer, Listen: c.Listen,
 		StateDir: c.StateDir, StatusFile: c.StatusFile,
 	}, kms, radio, log)
-	radio.OnStart = node.Reapply
-	radio.OnEvent = node.RadioEvent
+	for _, p := range procs {
+		p.OnStart = node.Reapply
+		p.OnEvent = node.RadioEvent
+	}
 
 	failClosed := "never, keeps the last key"
 	if age := c.KeyMaxAge(); age > 0 {
 		failClosed = "after " + age.String()
 	}
 	via := "over the radio"
-	if c.Peer != "" {
+	switch {
+	case c.Peer != "":
 		via = "over UDP with " + c.Peer
+	case c.Role == config.RoleBench:
+		via = "with no other Pi: each key goes into both radios of this Pi"
 	}
 	log.Info(logx.TagRot, "%s, %s: fresh key from %s every %s into radio channel %d (%s), coordinating %s, fail closed %s",
 		version(), c.Role, c.KMS.URL, c.Interval.Duration, c.Radio.Channel, c.Radio.Storage, via, failClosed)
@@ -245,7 +265,12 @@ func cmdRun(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	radioDone := make(chan struct{})
-	go func() { radio.Run(ctx); close(radioDone) }()
+	var radiosWG sync.WaitGroup
+	for _, p := range procs {
+		radiosWG.Add(1)
+		go func() { defer radiosWG.Done(); p.Run(ctx) }()
+	}
+	go func() { radiosWG.Wait(); close(radioDone) }()
 	go certWatch(ctx, c, log)
 	if err := serveApp(ctx, appSocket(c), node, log); err != nil {
 		log.Warn(logx.TagCfg, "application socket: %v", err)
@@ -257,7 +282,7 @@ func cmdRun(args []string) int {
 		log.Error(logx.TagErr, "%v", err)
 	}
 	stop()
-	<-radioDone // the agent parks the radio before it exits
+	<-radioDone // each agent parks its radio before it exits
 	log.Info(logx.TagRot, "stopped")
 	if fatal {
 		return 1

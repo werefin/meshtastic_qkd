@@ -698,3 +698,58 @@ func TestNodesLeaveNoGoroutines(t *testing.T) {
 		t.Fatalf("%d goroutines left behind\n%s", n-base, buf[:runtime.Stack(buf, true)])
 	}
 }
+
+// Bench: one Pi, one box, two radios behind a Fanout; each key goes into both, messages cross the air between them, both park
+func TestBenchWritesBothRadios(t *testing.T) {
+	b := &boxes{store: map[string][]byte{}}
+	a := &air{}
+	r1, r2 := a.radio(0x1111), a.radio(0x2222)
+	n := New(Options{Role: "bench", Interval: time.Hour, MaxKeyAge: time.Hour, AppLayer: true, ControlKey: ControlKey("SAE_A", "SAE_B", nil), Hop: 120 * time.Millisecond},
+		masterBox{b}, NewFanout(r1, r2), logx.Discard())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
+	go func() { defer close(done); n.Run(ctx) }()
+
+	waitFor(t, 5*time.Second, "both radios keyed", func() bool {
+		k1, _ := r1.state()
+		k2, _ := r2.state()
+		return fires(r1) == 1 && fires(r2) == 1 && bytes.Equal(k1, k2)
+	})
+	n.mu.Lock()
+	inStep, epoch := n.status.Peer.InStep, n.status.Epoch
+	n.mu.Unlock()
+	if !inStep || epoch != 1 {
+		t.Fatalf("status after the first bench rotation: in step %v, epoch %d", inStep, epoch)
+	}
+
+	got, _, stop := n.Subscribe()
+	defer stop()
+	if _, err := n.SendApp(ctx, "from radio 1 to radio 2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.SendText(ctx, "channel text across the bench"); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for len(seen) < 2 {
+		select {
+		case m := <-got:
+			seen[m.Layer] = m.Text
+		case <-time.After(3 * time.Second):
+			t.Fatalf("messages from radio 1 did not come back through radio 2: %v", seen)
+		}
+	}
+	if seen[LayerApp] != "from radio 1 to radio 2" || seen[LayerChannel] != "channel text across the bench" {
+		t.Fatalf("got %v", seen)
+	}
+
+	n.mu.Lock()
+	n.cur.at = n.cur.at.Add(-2 * time.Hour) // no rotation for two hours: past max_key_age, fail closed
+	n.mu.Unlock()
+	n.checkAge(ctx)
+	parked := func(r *fakeRadio) bool { r.mu.Lock(); defer r.mu.Unlock(); return r.parked }
+	if p1, p2 := parked(r1), parked(r2); !p1 || !p2 {
+		t.Fatalf("fail closed must park every radio: radio 1 %v, radio 2 %v", p1, p2)
+	}
+}

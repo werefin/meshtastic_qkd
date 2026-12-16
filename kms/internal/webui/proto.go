@@ -45,6 +45,7 @@ type SetupForm struct {
 	RequirePQ     bool   `json:"require_pq"`
 	AppLayer      bool   `json:"app_layer"`
 	Device        string `json:"device"`
+	Device2       string `json:"device2"` // bench only
 	Channel       int    `json:"channel"`
 	Control       int    `json:"control"`
 	HopLimit      int    `json:"hop_limit"`

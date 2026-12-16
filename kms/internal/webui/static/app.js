@@ -240,6 +240,7 @@ function render(v) {
     ["Rotations", st.rotations !== undefined ? st.rotations + (st.failures ? ", " + st.failures + " failed" : "") : undefined],
     ["Last rotation", st.last_ok ? ago(st.last_ok) : undefined], ["Error", st.last_error, "bad"],
   ]);
+  $("peer-title").textContent = v.role === "bench" ? "Second radio" : "Other Pi";
   rows("ir-peer", [
     ["Radio", peer.node || (v.configured ? "not heard" : undefined)], ["Last heard", peer.last_heard ? ago(peer.last_heard) : undefined],
     ["Keys", peer.in_step ? "in step" : undefined, "ok"],
@@ -343,6 +344,8 @@ async function loadSetup() {
     $("f-interval").value = f.interval || "2m";
     $("f-maxage").value = f.max_key_age || "";
     options("f-device", [["auto", "auto"], ...(v.radios || []).map(r => [r, r.split("/").pop()])], f.device || "auto");
+    options("f-device2", (v.radios || []).map(r => [r, r.split("/").pop()]).concat([["", "none"]]), f.device2 || "");
+    benchFields();
     $("f-channel").value = f.channel;
     $("f-control").value = f.control;
     $("f-hops").value = f.hop_limit;
@@ -373,6 +376,13 @@ function showFiles(input, nameId, empty) {
   $(nameId).textContent = names || empty;
   $(nameId).classList.toggle("none", !names);
 }
+// bench drives two radios from this Pi: both must be picked by name
+function benchFields() {
+  const bench = (document.querySelector("input[name=role]:checked") || {}).value === "bench";
+  $("f-device2-row").hidden = !bench;
+}
+for (const r of document.querySelectorAll("input[name=role]")) r.addEventListener("change", benchFields);
+
 $("f-files").addEventListener("change", () => {
   $("f-p12-row").hidden = !hasP12($("f-files"));
   showFiles("f-files", "f-files-name", installed);
@@ -388,7 +398,10 @@ $("setup-form").addEventListener("submit", async e => {
   const role = document.querySelector("input[name=role]:checked");
   let files = [];
   try {
-    if (!role) throw new Error("Choose master or slave");
+    if (!role) throw new Error("Choose master, slave or bench");
+    if (role.value === "bench" && ($("f-device").value === "auto" || !$("f-device2").value || $("f-device").value === $("f-device2").value)) {
+      throw new Error("Bench: pick two different radios");
+    }
     files = await readFiles($("f-files"));
     if (hasP12($("f-files")) && !$("f-p12").value) throw new Error("Bundle password missing");
   } catch (err) {
@@ -399,7 +412,7 @@ $("setup-form").addEventListener("submit", async e => {
     role: role.value, protocol: $("f-protocol").value, kms: $("f-kms").value.trim(),
     local_sae: $("f-local").value.trim(), remote_sae: $("f-remote").value.trim(),
     interval: $("f-interval").value.trim() || "2m", max_key_age: $("f-maxage").value.trim(),
-    require_pq: $("f-pq").checked, app_layer: $("f-app").checked, device: $("f-device").value,
+    require_pq: $("f-pq").checked, app_layer: $("f-app").checked, device: $("f-device").value, device2: $("f-device2").value,
     channel: +$("f-channel").value || 0, control: Number($("f-control").value || 1), hop_limit: +$("f-hops").value || 0,
     keysport: $("f-keysport").value, ip: $("f-ip").value.trim(), firewall: $("f-firewall").checked,
     peer: $("f-peer").value.trim(), pairing: $("f-pairing").value,

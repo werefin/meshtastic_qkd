@@ -351,6 +351,7 @@ func setupInfo() webui.SetupView {
 			f.MaxKeyAge = shortDur(c.MaxKeyAge.Duration)
 		}
 		f.Device, f.Channel, f.Control, f.HopLimit, f.Peer = c.Radio.Device, c.Radio.Channel, c.Radio.ControlChannel, c.Radio.HopLimit, c.Peer
+		f.Device2 = c.Radio.Device2
 		if c.PairingSecret != "" {
 			v.PairingSet, f.Pairing = true, "keep"
 		}
@@ -392,8 +393,8 @@ func text(what, s string, max int) error {
 
 // setupArgs turns the form into setup's command line, checked again here; secrets go to pipes, never into argv
 func setupArgs(f *webui.SetupForm) ([]string, [][]byte, error) {
-	if f.Role != config.RoleMaster && f.Role != config.RoleSlave {
-		return nil, nil, errors.New("role must be master or slave")
+	if f.Role != config.RoleMaster && f.Role != config.RoleSlave && f.Role != config.RoleBench {
+		return nil, nil, errors.New("role must be master, slave or bench")
 	}
 	if f.Protocol != "etsi014" && f.Protocol != "skip" {
 		return nil, nil, errors.New("protocol must be etsi014 or skip")
@@ -417,8 +418,11 @@ func setupArgs(f *webui.SetupForm) ([]string, [][]byte, error) {
 			return nil, nil, errors.New("max key age must be empty, 0 or a duration like 10m")
 		}
 	}
-	if f.Device != "auto" && (!strings.HasPrefix(f.Device, "/dev/") || strings.Contains(f.Device, "..") || text("device", f.Device, 256) != nil) {
+	if !devicePath(f.Device, true) {
 		return nil, nil, errors.New("radio device must be auto or a /dev path")
+	}
+	if f.Role == config.RoleBench && (!devicePath(f.Device2, false) || f.Device == "auto" || f.Device == f.Device2) {
+		return nil, nil, errors.New("bench needs two different radios, each picked by its /dev path")
 	}
 	if f.Channel < 0 || f.Channel > 7 || f.Control < 0 || f.Control > 7 || f.HopLimit < 0 || f.HopLimit > 7 {
 		return nil, nil, errors.New("channel slots and hop limit must be 0 to 7")
@@ -428,6 +432,9 @@ func setupArgs(f *webui.SetupForm) ([]string, [][]byte, error) {
 		"-interval=" + f.Interval, "-max-key-age=" + f.MaxKeyAge, "-require-pq=" + strconv.FormatBool(f.RequirePQ),
 		"-app-layer=" + strconv.FormatBool(f.AppLayer), "-device=" + f.Device, "-channel=" + strconv.Itoa(f.Channel),
 		"-control-channel=" + strconv.Itoa(f.Control), "-hop-limit=" + strconv.Itoa(f.HopLimit)}
+	if f.Role == config.RoleBench {
+		args = append(args, "-device2="+f.Device2)
+	}
 	if f.KeysPort != "" {
 		if !ifaceRE.MatchString(f.KeysPort) {
 			return nil, nil, errors.New("keys port must be an interface name such as eth0")
@@ -463,6 +470,14 @@ func setupArgs(f *webui.SetupForm) ([]string, [][]byte, error) {
 		return nil, nil, errors.New("pairing must be keep, none, new or set")
 	}
 	return args, secrets, nil
+}
+
+// devicePath accepts a /dev path, or auto when allowed, nothing that could climb out of /dev or smuggle a second line
+func devicePath(d string, auto bool) bool {
+	if auto && d == "auto" {
+		return true
+	}
+	return strings.HasPrefix(d, "/dev/") && !strings.Contains(d, "..") && text("device", d, 256) == nil
 }
 
 func adminSetup(req *webui.Request, out *adminOut) error {

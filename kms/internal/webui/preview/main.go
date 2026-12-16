@@ -216,7 +216,7 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 		s.mu.Unlock()
 		data(v)
 	case "setup-info":
-		data(webui.SetupView{Configured: true, Interfaces: []string{"eth0", "wlan0"}, Radios: []string{"/dev/serial/by-id/usb-Meshtastic_radio-if00"},
+		data(webui.SetupView{Configured: true, Interfaces: []string{"eth0", "wlan0"}, Radios: []string{"/dev/serial/by-id/usb-Meshtastic_radio-1-if00", "/dev/serial/by-id/usb-Meshtastic_radio-2-if00"},
 			Form: webui.SetupForm{Role: "master", KMS: "https://192.168.10.1/api/v1/keys", Protocol: "etsi014", LocalSAE: "SAE_A", RemoteSAE: "SAE_B",
 				Interval: short(s.interval), Device: "auto", Control: 1, KeysPort: "eth0", IP: "192.168.10.20/24", Firewall: true, AppLayer: true, Pairing: "none"}})
 	case "setup":
@@ -341,7 +341,7 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 			}
 		}
 	case "radios":
-		data([]string{"/dev/serial/by-id/usb-Meshtastic_radio-if00"})
+		data([]string{"/dev/serial/by-id/usb-Meshtastic_radio-1-if00", "/dev/serial/by-id/usb-Meshtastic_radio-2-if00"})
 	case "radio-info", "radio-scrub":
 		if active {
 			return end(errors.New("the service holds the radio: stop it first"))
