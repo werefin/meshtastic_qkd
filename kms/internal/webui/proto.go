@@ -11,7 +11,7 @@ import (
 
 // Ops the web process forwards; anything else is refused before it reaches the helper
 var Ops = map[string]bool{
-	"status": true, "setup-info": true, "setup": true, "check": true,
+	"status": true, "watch": true, "setup-info": true, "setup": true, "check": true,
 	"certs-show": true, "certs-request": true, "certs-import": true, "certs-fetch": true, "certs-trust": true,
 	"interval": true, "service": true, "send": true, "listen": true, "logs": true,
 	"radios": true, "radio-info": true, "radio-scrub": true,

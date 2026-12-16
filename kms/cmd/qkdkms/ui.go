@@ -106,21 +106,20 @@ func cmdUI(args []string) {
 	}
 	fmt.Println("Meshtastic QKD web interface is running.")
 	if h.ssid != "" {
-		fmt.Printf("\nOn a laptop or phone join the Pi's own Wi-Fi, no internet needed:\n  network   %s\n  password  %s\nthen open\n  https://%s%s\n", h.ssid, h.pass, hotspotIP, suffix)
+		fmt.Printf("Pi's own Wi-Fi, no internet needed: %s\nWi-Fi password: %s\npage: https://%s%s\n", h.ssid, h.pass, hotspotIP, suffix)
 	} else {
-		fmt.Println("\nFrom a laptop on the same network open:")
 		for _, a := range uiAddresses() {
-			fmt.Printf("  https://%s%s\n", a, suffix)
+			fmt.Printf("page: https://%s%s\n", a, suffix)
 		}
 	}
-	fmt.Printf("\nBrowser warns once: this Pi made its own certificate. Its SHA-256 is\n  %s\n", fp)
+	fmt.Printf("certificate SHA-256, compare it with the browser's warning: %s\n", fp)
 	if code != "" {
-		fmt.Printf("\nOne-time code for the first sign-in, where you choose a password:\n  %s\n", code)
+		fmt.Printf("one-time code for the first sign-in: %s\n", code)
 	} else {
-		fmt.Println("\nSign in with your password; forgot it? sudo qkdkms ui -reset-password")
+		fmt.Println("sign in with your password; forgot it? sudo qkdkms ui -reset-password")
 	}
 	if h.ssid != "" {
-		fmt.Println("\nIn 10 seconds this Pi's Wi-Fi becomes its own network: an SSH session over the building Wi-Fi ends there.")
+		fmt.Println("in 10 seconds this Pi's Wi-Fi becomes its own network: an SSH session over the building Wi-Fi ends there")
 		hotspotUpLater()
 	}
 }

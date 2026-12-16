@@ -58,10 +58,10 @@ func main() {
 		log.Fatal(err)
 	}
 	srv := &http.Server{Addr: *addr, Handler: h, TLSConfig: tc, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: 10 * time.Second}
-	fmt.Printf("Meshtastic QKD web interface preview, simulated master Pi, rotation every %s\n\n  https://%s\n\n", *interval, strings.Replace(*addr, "127.0.0.1", "localhost", 1))
-	fmt.Printf("Browser warning: certificate made for this preview, SHA-256\n  %s\n", fp)
+	fmt.Printf("Meshtastic QKD web interface preview, simulated master Pi, rotation every %s\npage: https://%s\n", *interval, strings.Replace(*addr, "127.0.0.1", "localhost", 1))
+	fmt.Printf("certificate SHA-256, compare it with the browser's warning: %s\n", fp)
 	if !*open {
-		fmt.Printf("One-time code for the first sign-in:\n  %s\n", code)
+		fmt.Printf("one-time code for the first sign-in: %s\n", code)
 	}
 	log.Fatal(srv.ListenAndServeTLS("", ""))
 }
@@ -106,14 +106,14 @@ func newSim(interval time.Duration) *sim {
 		subs: map[chan link.AppMessage]bool{}, logSubs: map[chan string]bool{}}
 	s.next, s.lastOK, s.heard, s.rotations = s.activated.Add(interval), s.activated, s.activated, 40
 	for i := 0; i < 6; i++ {
-		s.addLog("INFO", "ROT", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.4s, slave answered over the air under the new key", 35+i))
+		s.addLog("INFO", "ROT", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.4s, slave answered under the new key", 35+i))
 	}
 	go s.run()
 	return s
 }
 
 func (s *sim) addLog(level, tag, msg string) {
-	line := fmt.Sprintf("%s [%s] MASTER[pi-a] [%s] %s", time.Now().Format("2006-01-02 15:04:05.000"), level, tag, msg)
+	line := fmt.Sprintf("%s [%s] KMS [%s] %s", time.Now().Format("15:04:05"), level, tag, msg)
 	s.logs = append(s.logs, line)
 	if len(s.logs) > 300 {
 		s.logs = s.logs[1:]
@@ -151,7 +151,7 @@ func (s *sim) run() {
 			s.next = s.activated.Add(s.interval)
 			s.addLog("INFO", "KEY", fmt.Sprintf("epoch %d: enc_keys gave key_ID [hidden] (256 bits, check value [hidden]), proposing over the radio", s.epoch))
 			s.addLog("INFO", "AIR", fmt.Sprintf("epoch %d: ACCEPT from !b7c2e4a1, key confirmation verified", s.epoch))
-			s.addLog("INFO", "OK", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.1s, slave answered over the air under the new key", s.epoch))
+			s.addLog("INFO", "OK", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.1s, slave answered under the new key", s.epoch))
 		}
 		if n++; n%40 == 0 && s.service == "active" {
 			s.say(chatter[(n/40)%len(chatter)], "!b7c2e4a1", link.LayerApp)
@@ -175,6 +175,13 @@ func (s *sim) statusFile() json.RawMessage {
 	st.Last = "settled: radio confirmed the key, no reboot"
 	b, _ := json.Marshal(st)
 	return b
+}
+
+func (s *sim) view() webui.StatusView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return webui.StatusView{Version: "qkdkms go1.27.5 preview", Host: "pi-a", Configured: true, Service: s.service, Role: "master",
+		Protocol: "ETSI GS QKD 014", Interval: short(s.interval), MaxKeyAge: short(3 * s.interval), Status: s.statusFile(), Now: time.Now()}
 }
 
 func short(d time.Duration) string {
@@ -210,11 +217,18 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 
 	switch req.Op {
 	case "status":
-		s.mu.Lock()
-		v := webui.StatusView{Version: "qkdkms go1.27.5 preview", Host: "pi-a", Configured: true, Service: s.service, Role: "master",
-			Protocol: "ETSI GS QKD 014", Interval: short(s.interval), MaxKeyAge: short(3 * s.interval), Status: s.statusFile(), Now: time.Now()}
-		s.mu.Unlock()
-		data(v)
+		data(s.view())
+	case "watch":
+		for {
+			if data(s.view()) != nil {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
+		}
 	case "setup-info":
 		data(webui.SetupView{Configured: true, Interfaces: []string{"eth0", "wlan0"}, Radios: []string{"/dev/serial/by-id/usb-Meshtastic_radio-1-if00", "/dev/serial/by-id/usb-Meshtastic_radio-2-if00"},
 			Form: webui.SetupForm{Role: "master", KMS: "https://192.168.10.1/api/v1/keys", Protocol: "etsi014", LocalSAE: "SAE_A", RemoteSAE: "SAE_B",
@@ -224,18 +238,18 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 			return end(errors.New("role must be master or slave"))
 		}
 		lines("keeping /etc/qkdkms/config.json, changing only the flags given", "qkdkms setup, "+req.Setup.Role+", preview",
-			"  - directories /etc/qkdkms (root:qkdkms 750), /var/lib/qkdkms (qkdkms 700)", "  - binaries in /usr/local/bin: qkdkms, qkdradio",
-			"  - config /etc/qkdkms/config.json", "  - keys port eth0: 192.168.10.20/24, no default route through it",
-			"  - firewall on eth0: only 192.168.10.1:443, nothing inbound",
-			"  - service /etc/systemd/system/qkdkms.service (sandboxed: no capabilities, read-only system, network limited to the box)", "  - service started")
+			"directories /etc/qkdkms (root:qkdkms 750), /var/lib/qkdkms (qkdkms 700)", "binaries in /usr/local/bin: qkdkms, qkdradio",
+			"config /etc/qkdkms/config.json", "keys port eth0: 192.168.10.20/24, no default route through it",
+			"firewall on eth0: only 192.168.10.1:443, nothing inbound",
+			"service /etc/systemd/system/qkdkms.service (sandboxed: no capabilities, read-only system, network limited to the box)", "service started")
 	case "check":
-		lines("[OK  ] config       master, SAE_A to SAE_B, every "+short(s.interval)+", coordinating over the radio, control channel 1",
-			"[OK  ] certificates CN=SAE_A, valid until 2027-12-31, key readable by root:qkdkms only",
-			"[OK  ] QKD box      ETSI GS QKD 014 over mutual TLS: KME_A to KME_B, 256-bit keys, key buffer 1834",
-			"[OK  ]              TLS: TLS 1.3, X25519MLKEM768 (post-quantum hybrid), TLS_AES_128_GCM_SHA256",
-			"[OK  ] radio        !a3f09c12 firmware 2.7.15, EU_868 LONG_FAST, bluetooth off",
-			"[INFO]              the other Pi's radio must use the same region, preset and primary channel name (\"qkd\")",
-			"[OK  ] host         no swap", "[OK  ]              keys port firewall active", "[OK  ] service      running", "", "all good")
+		lines("[OK] config: master, SAE_A to SAE_B, every "+short(s.interval)+", coordinating over the radio, control channel 1",
+			"[OK] certificates: CN=SAE_A, valid until 2027-12-31, key readable by root:qkdkms only",
+			"[OK] QKD box: ETSI GS QKD 014 over mutual TLS: KME_A to KME_B, 256-bit keys, key buffer 1834",
+			"[OK] TLS: TLS 1.3, X25519MLKEM768 (post-quantum hybrid), TLS_AES_128_GCM_SHA256",
+			"[OK] radio: !a3f09c12 firmware 2.7.15, EU_868 LONG_FAST, bluetooth off",
+			"[INFO] the other Pi's radio must use the same region, preset and primary channel name (\"qkd\")",
+			"[OK] host: no swap", "[OK] keys port firewall active", "[OK] service: running", "", "all good")
 	case "certs-show":
 		data(webui.CertView{Client: &webui.CertReport{Subject: "CN=SAE_A", Issuer: "CN=QKD box CA", NotAfter: "2027-12-31",
 			SHA256: "4F:1A:9C:22:7B:E0:51:3D:88:C6:02:FA:17:B9:64:0E:D3:5A:21:9F:C8:7E:44:B0:16:6D:E9:03:AC:52:F7:8B"},
@@ -246,12 +260,12 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 			{Subject: "CN=192.168.10.1", Issuer: "CN=QKD box CA", NotAfter: "2028-06-30", SHA256: "A1:07:3E:C9:52:8D:F4:16:BB:20:7A:E5:39:C1:0F:68:94:DE:23:5B:70:AF:C6:12:8E:4D:F9:31:B7:05:6A:E2"},
 			{Subject: "CN=QKD box CA", Issuer: "CN=QKD box CA", NotAfter: "2035-01-01", SHA256: "9E:44:B1:0C:7F:A2:63:D8:15:E9:3B:C7:50:2A:8F:D4:61:0B:EC:97:3A:56:F2:18:C4:7D:A9:0E:B3:65:21:F8"}}})
 	case "certs-trust":
-		lines("https://192.168.10.1/api/v1/keys presents:", "  [1] CN=QKD box CA", "      SHA-256 "+req.Value, "(matches the fingerprint approved)", "box trusted")
+		lines("https://192.168.10.1/api/v1/keys presents:", "[1] CN=QKD box CA, issued by CN=QKD box CA, valid until 2035-01-01, SHA-256 "+req.Value, "(matches the fingerprint approved)", "box trusted")
 	case "certs-import":
 		if len(req.Files) == 0 {
 			return end(errors.New("choose the files to import"))
 		}
-		lines("client certificate  CN=SAE_A", "  issued by         CN=QKD box CA", "  valid until       2027-12-31", "trusted CA          CN=QKD box CA")
+		lines("client certificate: CN=SAE_A", "issued by: CN=QKD box CA", "valid until: 2027-12-31", "trusted CA: CN=QKD box CA")
 	case "certs-request":
 		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		der, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "SAE_A"}}, k)

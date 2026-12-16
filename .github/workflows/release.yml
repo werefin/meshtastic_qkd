@@ -54,4 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.version }}
-        run: gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        # our own notes rather than --generate-notes, whose wording GitHub fixes
+        run: |
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "**Full changelog**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commits/$TAG"

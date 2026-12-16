@@ -616,14 +616,14 @@ func (n *Node) rotateBench(ctx context.Context) error {
 		appID, appKey = keys[1].ID, keys[1].Bytes
 	}
 	nk := newKey(epoch, k.ID, k.Bytes, appID, appKey)
-	n.log.Info(logx.TagKey, "epoch %d: enc_keys gave key_ID %s (%d bits, check value %s)%s, writing it into every radio of this Pi",
+	n.log.Info(logx.TagKey, "epoch %d: key_ID %s from the box (%d bits, check value %s)%s, into every radio",
 		epoch, k.ID, len(k.Bytes)*8, agentproto.Fingerprint(k.Bytes), appNote(appID, appKey))
 	if err := n.radio.Prepare(ctx, k.Bytes, k.ID, uint64(epoch)); err != nil {
 		n.radio.Abort(context.Background())
 		nk.wipe()
 		return fmt.Errorf("radios: %w", err)
 	}
-	fp, ferr := n.radio.Fire(ctx)
+	_, ferr := n.radio.Fire(ctx)
 	n.activate(nk)
 	if ferr != nil {
 		return fmt.Errorf("epoch %d: a radio did not take key_ID %s: %w (held, written when the radio is back)", epoch, k.ID, ferr)
@@ -641,8 +641,7 @@ func (n *Node) rotateBench(ctx context.Context) error {
 	n.status.Peer.InStep = true
 	n.mu.Unlock()
 	n.ok(true)
-	n.log.Info(logx.TagOK, "epoch %d: key_ID %s (check value %s) active on every radio of this Pi in %s",
-		epoch, k.ID, fp, time.Since(started).Round(time.Millisecond))
+	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on every radio in %s", epoch, k.ID, time.Since(started).Round(time.Millisecond))
 	go n.refreshKMS(ctx)
 	return nil
 }
@@ -984,7 +983,7 @@ func appNote(id string, key []byte) string {
 	if id == "" {
 		return ""
 	}
-	return fmt.Sprintf(" and application key_ID %s (check value %s)", id, agentproto.Fingerprint(key))
+	return fmt.Sprintf(", app key_ID %s (check value %s)", id, agentproto.Fingerprint(key))
 }
 
 // portCoord carries the coordination messages, PortApp the application messages

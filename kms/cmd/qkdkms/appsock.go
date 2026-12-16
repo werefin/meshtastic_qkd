@@ -180,6 +180,6 @@ func cmdListen(args []string) {
 		if err := dec.Decode(&m); err != nil {
 			die("service closed the connection: %v", err)
 		}
-		fmt.Printf("%s  %s  %-7s  %s\n", m.At.Format("15:04:05"), m.From, m.Layer, m.Text)
+		fmt.Printf("%s %s %s: %s\n", m.At.Format("15:04:05"), m.From, m.Layer, m.Text)
 	}
 }

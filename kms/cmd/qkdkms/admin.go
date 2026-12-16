@@ -118,6 +118,8 @@ func runAdmin(ctx context.Context, req *webui.Request, out *adminOut) error {
 	case "status":
 		out.data(adminStatus())
 		return nil
+	case "watch":
+		return adminWatch(ctx, out)
 	case "setup-info":
 		out.data(setupInfo())
 		return nil
@@ -279,9 +281,39 @@ func serviceState() string {
 	return "unknown"
 }
 
-func adminStatus() webui.StatusView {
+func adminStatus() webui.StatusView { return statusWith(serviceState()) }
+
+// adminWatch streams the status while a page is open: one helper for the whole visit instead of one per poll, a change shows
+// within a second; the service state, which costs a systemctl run, is refreshed every 5 s
+func adminWatch(ctx context.Context, out *adminOut) error {
+	var last []byte
+	var svc string
+	var svcAt, sentAt time.Time
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		if time.Since(svcAt) >= 5*time.Second {
+			svc, svcAt = serviceState(), time.Now()
+		}
+		v := statusWith(svc)
+		v.Now = time.Time{}
+		b, _ := json.Marshal(v)
+		if string(b) != string(last) || time.Since(sentAt) >= 5*time.Second {
+			v.Now = time.Now()
+			out.data(v)
+			last, sentAt = b, time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+func statusWith(service string) webui.StatusView {
 	host, _ := os.Hostname()
-	v := webui.StatusView{Version: version(), Host: host, Service: serviceState(), Now: time.Now()}
+	v := webui.StatusView{Version: version(), Host: host, Service: service, Now: time.Now()}
 	c, err := config.Load(defaultConfig)
 	switch {
 	case c == nil && errors.Is(err, os.ErrNotExist):

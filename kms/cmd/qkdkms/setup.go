@@ -142,7 +142,7 @@ func cmdSetup(args []string) {
 	}
 
 	c.CertsDir = at("/etc/qkdkms/certs")
-	step := func(f string, a ...any) { fmt.Printf("  - "+f+"\n", a...) }
+	step := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
 	fmt.Printf("qkdkms setup, %s, %s\n", c.Role, version())
 
 	// service user: no login, no home, in dialout for the radio's serial port
@@ -188,7 +188,7 @@ func cmdSetup(args []string) {
 	// certificates
 	o := owner()
 	if *certFiles != "" {
-		fmt.Println("  - certificates:")
+		fmt.Println("certificates:")
 		if err := importCerts(c, strings.Split(*certFiles, ","), *passFile, o); err != nil {
 			die("%v", err)
 		}
@@ -237,14 +237,14 @@ func cmdSetup(args []string) {
 		}
 	}
 
-	fmt.Println("\ndone. next:")
+	fmt.Println("done")
 	if !certsOK {
-		fmt.Println("  sudo qkdkms certs trust-kms      once the Pi is on the box's keys port, if the box's CA was not in the bundle")
-		fmt.Println("  sudo systemctl start qkdkms")
+		fmt.Println("trust the box's CA, once the Pi is on its keys port, if the bundle had none: sudo qkdkms certs trust-kms")
+		fmt.Println("start: sudo systemctl start qkdkms")
 	}
-	fmt.Println("  sudo qkdkms check                everything, end to end")
-	fmt.Println("  sudo qkdkms status               what it is doing")
-	fmt.Println("  journalctl -u qkdkms -f          the log")
+	fmt.Println("check everything: sudo qkdkms check")
+	fmt.Println("what it is doing: sudo qkdkms status")
+	fmt.Println("log: journalctl -u qkdkms -f")
 }
 
 type hostPort struct {
@@ -439,7 +439,7 @@ WantedBy=multi-user.target
 // keysportAddress gives the keys port a fixed address through NetworkManager, never a default route
 func keysportAddress(iface, cidr string) {
 	if _, err := exec.LookPath("nmcli"); err != nil {
-		fmt.Printf("  - nmcli not found, set %s to %s yourself\n", iface, cidr)
+		fmt.Printf("nmcli not found, set %s to %s yourself\n", iface, cidr)
 		return
 	}
 	exec.Command("nmcli", "connection", "delete", "qkdkms-keysport").Run()
