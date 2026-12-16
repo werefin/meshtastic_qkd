@@ -25,14 +25,17 @@ type mock struct {
 	dir        string
 }
 
-func start(t *testing.T, initial int) *mock {
+func start(t *testing.T, initial int) *mock { t.Helper(); return startMax(t, initial, 0) }
+
+// startMax starts a pair of mock boxes allowing at most maxPer keys per request, 0 for the default
+func startMax(t *testing.T, initial, maxPer int) *mock {
 	t.Helper()
 	dir := t.TempDir()
 	pki := mockkms.PKI{Dir: dir}
 	if err := pki.Ensure([]string{"127.0.0.1"}, "SAE_A", "SAE_B"); err != nil {
 		t.Fatal(err)
 	}
-	p := mockkms.New(mockkms.Config{PKI: pki, SAEA: "SAE_A", SAEB: "SAE_B", Initial: initial})
+	p := mockkms.New(mockkms.Config{PKI: pki, SAEA: "SAE_A", SAEB: "SAE_B", Initial: initial, MaxPerReq: maxPer})
 	lnA, _ := net.Listen("tcp", "127.0.0.1:0")
 	lnB, _ := net.Listen("tcp", "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -285,5 +288,27 @@ func TestSKIPAgainstMock(t *testing.T) {
 	wrong := client(m.urlA, "sae-a", "SAE_A", "SAE_C")
 	if _, err := wrong.Status(ctx); err == nil {
 		t.Fatal("a pairing the provider does not have was accepted")
+	}
+}
+
+// A box that allows one key per request still delivers both keys of a rotation: enc_keys splits by its max_key_per_request, and
+// a POST dec_keys with two key_IDs refused with 400 turns into one GET per key
+func TestOneKeyPerRequest(t *testing.T) {
+	m := startMax(t, 10, 1)
+	a := m.client(t, m.urlA, "sae-a", "SAE_B")
+	b := m.client(t, m.urlB, "sae-b", "SAE_A")
+	ctx := context.Background()
+	keys, err := a.EncKeys(ctx, 2)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("enc_keys for 2 keys from a box allowing 1 per request: %v, %d keys", err, len(keys))
+	}
+	got, err := b.DecKeys(ctx, []string{keys[0].ID, keys[1].ID})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("dec_keys for 2 key_IDs from a box allowing 1 per request: %v, %d keys", err, len(got))
+	}
+	for i := range keys {
+		if got[i].ID != keys[i].ID || !bytes.Equal(got[i].Bytes, keys[i].Bytes) {
+			t.Fatal("both ends must hold the same keys")
+		}
 	}
 }

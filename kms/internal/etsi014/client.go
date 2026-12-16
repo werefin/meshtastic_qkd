@@ -85,6 +85,7 @@ type Client struct {
 
 	mu          sync.Mutex
 	defaultBits int
+	maxPer      int  // the box's max_key_per_request, 0 until known; learnt as 1 if it refuses several keys in one call
 	noPOST      bool // the box refused POST dec_keys once, use GET from then on
 	tlsInfo     TLSInfo
 }
@@ -211,9 +212,14 @@ func HTTPClient(cfg Config) (*http.Client, error) {
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	var st Status
 	err := c.get(ctx, c.base+"/status", &st)
-	if err == nil && st.KeySize > 0 {
+	if err == nil {
 		c.mu.Lock()
-		c.defaultBits = st.KeySize
+		if st.KeySize > 0 {
+			c.defaultBits = st.KeySize
+		}
+		if st.MaxKeyPerRequest > 0 && (c.maxPer == 0 || st.MaxKeyPerRequest < c.maxPer) {
+			c.maxPer = st.MaxKeyPerRequest
+		}
 		c.mu.Unlock()
 	}
 	return st, err
@@ -228,21 +234,43 @@ func (c *Client) EncKey(ctx context.Context) (Key, error) {
 	return keys[0], nil
 }
 
-// EncKeys asks for n new keys in one request, as master; size is sent only if the box's default differs, some KMS builds reject the parameter
+// EncKeys asks for n new keys as master, in as few requests as the box's max_key_per_request allows; a box that refuses several in
+// one call is asked one at a time from then on --> size is sent only if the box's default differs, some KMS builds reject it
 func (c *Client) EncKeys(ctx context.Context, n int) ([]Key, error) {
 	c.mu.Lock()
-	def := c.defaultBits
+	def, per := c.defaultBits, c.maxPer
 	c.mu.Unlock()
-	if def == 0 {
+	if def == 0 || per == 0 {
 		if st, err := c.Status(ctx); err == nil {
-			def = st.KeySize
+			def, per = st.KeySize, st.MaxKeyPerRequest
 		}
 	}
-	u := fmt.Sprintf("%s/enc_keys?number=%d", c.base, n)
-	if def != c.cfg.KeyBits {
-		u += fmt.Sprintf("&size=%d", c.cfg.KeyBits)
+	if per <= 0 || per > n {
+		per = n
 	}
-	return c.fetch(ctx, u, n, nil)
+	var out []Key
+	for len(out) < n {
+		m := min(per, n-len(out))
+		u := fmt.Sprintf("%s/enc_keys?number=%d", c.base, m)
+		if def != c.cfg.KeyBits {
+			u += fmt.Sprintf("&size=%d", c.cfg.KeyBits)
+		}
+		keys, status, err := c.fetchStatus(ctx, u, m)
+		if err != nil && status == http.StatusBadRequest && m > 1 {
+			c.mu.Lock()
+			c.maxPer, per = 1, 1 // several keys in one call refused: one at a time from now on
+			c.mu.Unlock()
+			continue
+		}
+		if err != nil {
+			for _, k := range out {
+				wipe(k.Bytes)
+			}
+			return nil, err
+		}
+		out = append(out, keys...)
+	}
+	return out, nil
 }
 
 // DecKeys fetches several keys in one POST dec_keys, as the standard allows; a box that refuses POST gets one GET per key from then on
@@ -273,7 +301,8 @@ func (c *Client) DecKeys(ctx context.Context, ids []string) ([]Key, error) {
 		if err == nil {
 			return keys, nil
 		}
-		if status != http.StatusMethodNotAllowed && status != http.StatusNotFound && status != http.StatusNotImplemented {
+		// a box that refuses POST, or several key_IDs in one call, gets one GET per key from then on
+		if status != http.StatusMethodNotAllowed && status != http.StatusNotFound && status != http.StatusNotImplemented && status != http.StatusBadRequest {
 			return nil, err
 		}
 		c.mu.Lock()
@@ -319,6 +348,17 @@ func (c *Client) fetch(ctx context.Context, u string, n int, want []string) ([]K
 		return nil, err
 	}
 	return c.keysFrom(resp, n, want)
+}
+
+// fetchStatus is fetch for enc_keys, also returning the HTTP status so a refused number of keys can be told apart
+func (c *Client) fetchStatus(ctx context.Context, u string, n int) ([]Key, int, error) {
+	var resp keysResponse
+	status, err := c.do(ctx, http.MethodGet, u, nil, &resp)
+	if err != nil {
+		return nil, status, err
+	}
+	keys, err := c.keysFrom(resp, n, nil)
+	return keys, status, err
 }
 
 func (c *Client) fetchPOST(ctx context.Context, u string, body []byte, want []string) ([]Key, int, error) {
