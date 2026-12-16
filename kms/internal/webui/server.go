@@ -21,7 +21,7 @@ const maxBody = 8 << 20 // certificate uploads included
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
 	"form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
-var pages = map[string]bool{"/": true, "/app.js": true, "/style.css": true, "/logo.svg": true, "/eu-cofunded.png": true}
+var pages = map[string]bool{"/": true, "/app.js": true, "/style.css": true, "/logo.svg": true}
 
 // Server serves the page and the API; every API call is a POST with a JSON body and a custom header, so no other site can make one
 type Server struct {

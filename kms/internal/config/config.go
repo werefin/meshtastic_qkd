@@ -16,6 +16,7 @@ import (
 const (
 	RoleMaster = "master" // calls enc_keys on its box and drives the rotation
 	RoleSlave  = "slave"  // calls dec_keys on its box with the key_ID master sends
+	RoleBench  = "bench"  // one Pi, one box, two radios: every key from the box goes into both radios, for tests
 
 	DefaultPort = "7845"
 )
@@ -51,6 +52,7 @@ type KMS struct {
 
 type Radio struct {
 	Device         string `json:"device"`
+	Device2        string `json:"device2,omitempty"` // bench only: the second radio
 	Channel        int    `json:"channel"`
 	ChannelName    string `json:"channel_name"`
 	ControlChannel int    `json:"control_channel"`
@@ -120,8 +122,17 @@ func (c *Config) Validate() error {
 	var errs []string
 	bad := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
 
-	if c.Role != RoleMaster && c.Role != RoleSlave {
-		bad("role must be %q or %q", RoleMaster, RoleSlave)
+	if c.Role != RoleMaster && c.Role != RoleSlave && c.Role != RoleBench {
+		bad("role must be %q, %q or %q", RoleMaster, RoleSlave, RoleBench)
+	}
+	if c.Role == RoleBench {
+		r := c.Radio
+		if r.Device == "" || r.Device == "auto" || r.Device2 == "" || r.Device2 == "auto" || r.Device == r.Device2 {
+			bad("bench drives two radios: radio.device and radio.device2 must name two different serial devices (qkdradio list)")
+		}
+		if c.Peer != "" {
+			bad("bench has no other Pi: leave peer empty")
+		}
 	}
 	switch c.KMS.Protocol {
 	case "", "etsi014", "skip":

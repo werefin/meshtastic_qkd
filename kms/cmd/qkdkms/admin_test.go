@@ -120,3 +120,29 @@ func TestStatusLeavesNoKeyFields(t *testing.T) {
 		t.Fatalf("epoch lost: %s", out)
 	}
 }
+
+// Bench needs two different radios named by path; the form's second radio reaches setup as -device2
+func TestSetupArgsBench(t *testing.T) {
+	f := goodForm()
+	f.Role, f.Device, f.Device2 = "bench", "/dev/serial/by-id/radio-1", "/dev/serial/by-id/radio-2"
+	args, _, err := setupArgs(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "-device2=/dev/serial/by-id/radio-2") {
+		t.Fatalf("second radio missing: %v", args)
+	}
+	for name, mutate := range map[string]func(f *webui.SetupForm){
+		"auto":        func(f *webui.SetupForm) { f.Device = "auto" },
+		"same radio":  func(f *webui.SetupForm) { f.Device2 = f.Device },
+		"no second":   func(f *webui.SetupForm) { f.Device2 = "" },
+		"escape":      func(f *webui.SetupForm) { f.Device2 = "/dev/../etc/shadow" },
+		"second line": func(f *webui.SetupForm) { f.Device2 = "/dev/ttyACM1\n-role=master" },
+	} {
+		g := *f
+		mutate(&g)
+		if _, _, err := setupArgs(&g); err == nil {
+			t.Errorf("bench with %s accepted", name)
+		}
+	}
+}

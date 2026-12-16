@@ -26,8 +26,6 @@ h3 { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spac
 
 /* header */
 .top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .8rem; padding: .8rem 1.4rem; }
-.eu { display: flex; justify-content: center; padding: 1rem 1.2rem 2.5rem; }
-.eu img { height: 60px; width: auto; max-width: 100%; display: block; }
 .brand { display: flex; align-items: center; gap: .7rem; }
 .brand b { font-size: 1.05rem; }
 .brand .mono { font-size: .8rem; }
@@ -158,8 +156,7 @@ button.bad:hover { border-color: var(--bad); }
 
 
 @media (max-width: 640px) {
-  .eu img { height: 48px; }
-  .cols.two { grid-template-columns: 1fr; }
+    .cols.two { grid-template-columns: 1fr; }
   .grid .wide { grid-column: auto; }
   .hero { grid-template-columns: auto 1fr; }
   .countdown { grid-column: 1 / -1; text-align: left; }

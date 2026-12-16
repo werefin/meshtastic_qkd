@@ -72,7 +72,7 @@ func signIn(t *testing.T, s *Server, code string) *http.Cookie {
 
 func TestPageHeaders(t *testing.T) {
 	s, _, _ := newTestServer(t)
-	for _, p := range []string{"/", "/app.js", "/style.css", "/logo.svg", "/eu-cofunded.png"} {
+	for _, p := range []string{"/", "/app.js", "/style.css", "/logo.svg"} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest("GET", "https://192.168.1.20"+p, nil))
 		if w.Code != 200 {

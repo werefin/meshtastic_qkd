@@ -86,6 +86,19 @@ Setup installs both binaries, the config, the certificates, a firewall on the ke
 
 `-certs` takes a `.p12` bundle or PEM files (`client.crt,client.key,ca.crt`). If the bundle has no CA, add `-trust-kms` while the Pi is on the keys port: it shows the box's certificate fingerprint before trusting it. To make the private key on the Pi instead, run `sudo qkdkms certs request` (EC P-256, never RSA), have the box sign the CSR, then pass `-certs signed.crt,ca.crt`. Run setup again to change anything: it keeps the config and changes only what the flags given say.
 
+### Bench: one Pi, one box, two radios
+
+To test with a single QKD box, one Pi drives both radios: every key from the box goes into both at the same moment, with no reboot, and the two radios talk to each other over LoRa under it. There is no second Pi to agree with, so this tests the box, the radios and the rotation, not the agreement between Pis. Plug both radios into the Pi and name them by path:
+
+```bash
+./qkdradio list
+sudo ./qkdkms setup -role bench -kms https://192.168.10.1/api/v1/keys -local-sae SAE_A -remote-sae SAE_B \
+  -certs bundle.pem -keysport eth0 -ip 192.168.10.20/24 \
+  -device /dev/serial/by-id/<first radio> -device2 /dev/serial/by-id/<second radio>
+```
+
+In the web interface, choose Bench in Setup and pick both radios. Messages sent from the page leave through the first radio and come back through the second.
+
 ### Check and run
 
 ```bash
@@ -121,11 +134,12 @@ Give both Pis the same interval. Each parks its radio on a random key after thre
 
 | field | default | |
 |---|---|---|
-| `role` | | `master` or `slave` |
+| `role` | | `master`, `slave`, or `bench`: one Pi, one box, two radios |
 | `interval` | `2m` | minimum 2m, or 30s with `peer` |
 | `kms.protocol` | `etsi014` | `skip` for a box that delivers keys over SKIP; setup takes `-protocol skip` |
 | `kms.url`, `kms.local_sae_id`, `kms.remote_sae_id` | | the box (ETSI 014 base URL, or the SKIP address `https://<box>`) and the two IDs (SAE IDs, or SKIP system IDs) |
 | `kms.require_pq_tls` | `false` | refuse a session with the box that lacks the post-quantum key exchange |
+| `radio.device2` | | `bench` only: the second radio |
 | `radio.channel` | `0` | slot carrying the QKD key |
 | `radio.control_channel` | `1` | slot the Pis coordinate on |
 | `radio.hop_limit` | `0` | `0` when the two radios hear each other directly; `1` to `3` only with relays between the buildings |
