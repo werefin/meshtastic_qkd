@@ -2,12 +2,20 @@
 
 | part | note |
 |---|---|
-| Raspberry Pi Zero 2 W | Raspberry Pi OS Lite 64-bit |
+| Raspberry Pi Zero 2 W, or Raspberry Pi 3 B+ | Raspberry Pi OS Lite 64-bit |
 | USB OTG hub with Ethernet, or an Ethernet HAT | Zero has one USB port, and it needs both the radio and the cable to the box |
-| Seeed Wio Tracker L1, or any Meshtastic radio | stock firmware |
+| Seeed Wio Tracker L1 Pro, or any Meshtastic radio | stock firmware |
 | QKD box's keys port | plus that SAE's certificate bundle from the box |
 
 The cable from the box's keys port goes into the hub's Ethernet port, the radio into one of its USB ports, the hub into the Pi.
+
+### Tested hardware
+
+| hardware | note |
+|---|---|
+| Raspberry Pi 3 B+ | Ethernet and four USB ports built in, no hub needed |
+| Raspberry Pi Zero 2 W | through a USB OTG hub with Ethernet |
+| Seeed Wio Tracker L1 Pro | stock Meshtastic firmware 2.7.26 |
 
 ### Prepare the two radios, once
 
