@@ -82,6 +82,17 @@ func (f *Firmware) Reboot() {
 	}
 }
 
+// Unplug drops the serial link while the radio stays powered, as on battery: RAM and the edit transaction survive
+func (f *Firmware) Unplug() {
+	f.mu.Lock()
+	c := f.conn
+	f.conn = nil
+	f.mu.Unlock()
+	if c != nil {
+		c.Close()
+	}
+}
+
 func (f *Firmware) RAM(i int32) []byte   { f.mu.Lock(); defer f.mu.Unlock(); return f.ram[i] }
 func (f *Firmware) Flash(i int32) []byte { f.mu.Lock(); defer f.mu.Unlock(); return f.flash[i] }
 func (f *Firmware) FlashWrites() int     { f.mu.Lock(); defer f.mu.Unlock(); return f.flashWrites }

@@ -128,6 +128,27 @@ func TestRAMRotationNeverTouchesFlashAndSurvivesReboot(t *testing.T) {
 	}
 }
 
+// Cable out, radio on battery: it keeps the QKD key in RAM, and the replug must neither scrub it nor write flash
+func TestReplugOnBatteryKeepsKey(t *testing.T) {
+	fw := radiotest.New(0x1234, map[int32][]byte{0: radiotest.Channel(0, radio.RolePrimary, key(0xAA), "qkd")})
+	a, ev := start(t, fw, StorageRAM)
+	ev.wait(t, agentproto.EvConnected, 1)
+	rotate(t, a, key(3), "id3")
+	ev.wait(t, agentproto.EvSettled, 1)
+	writes := fw.FlashWrites()
+
+	fw.Unplug()
+	if r := ev.wait(t, agentproto.EvRestored, 1); !r.OK {
+		t.Fatalf("replug: %s", r.Err)
+	}
+	if !bytes.Equal(radiotest.PSK(fw.RAM(0)), key(3)) {
+		t.Fatal("replug replaced the QKD key the radio still held")
+	}
+	if fw.FlashWrites() != writes || fw.Reboots() != 0 {
+		t.Fatalf("replug wrote flash %d times, rebooted %d times", fw.FlashWrites()-writes, fw.Reboots())
+	}
+}
+
 // A firmware that reboots on every flash write (the nRF52 crash) costs one reboot at the first scrub, then never again
 func TestFirmwareThatRebootsOnFlashWrites(t *testing.T) {
 	fw := radiotest.New(0x1234, map[int32][]byte{0: radiotest.Channel(0, radio.RolePrimary, key(0xAA), "qkd")})

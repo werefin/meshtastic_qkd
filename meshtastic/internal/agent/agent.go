@@ -324,6 +324,12 @@ func (a *Agent) isClean(node uint32, ch radio.Channel) bool {
 	if len(ch.PSK) < 16 {
 		return true // default key or none, nothing secret
 	}
+	a.mu.Lock()
+	ours := a.desired != nil && bytes.Equal(ch.PSK, a.desired)
+	a.mu.Unlock()
+	if ours {
+		return true // key this agent wrote is still there: the radio stayed powered, so it is RAM, not flash
+	}
 	fp := agentproto.Fingerprint(ch.PSK)
 	for _, p := range a.parks(node) {
 		if p == fp {
