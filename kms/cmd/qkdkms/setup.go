@@ -219,6 +219,13 @@ func cmdSetup(args []string) {
 		}
 	}
 
+	// serial drivers at every boot: the sandbox resolves ttyACM and ttyUSB when the service starts, a driver loaded later stays refused
+	if err := serialDrivers(at("/etc/modules-load.d/qkdkms.conf"), real); err != nil {
+		step("serial drivers NOT set to load at boot: %v", err)
+	} else {
+		step("serial drivers cdc_acm, usbserial load at boot: a radio plugged in later is still allowed")
+	}
+
 	// service
 	unitPath := at("/etc/systemd/system/qkdkms.service")
 	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
@@ -471,6 +478,23 @@ func writeOwned(p string, b []byte, mode os.FileMode, uid, gid int, chown bool) 
 	os.Chmod(p, mode)
 	if chown {
 		return os.Chown(p, uid, gid)
+	}
+	return nil
+}
+
+// serialDrivers lists the radio's USB serial drivers for systemd-modules-load and, on a real install, loads them now
+func serialDrivers(path string, load bool) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	conf := "# written by qkdkms setup: the service's device allow-list needs these loaded before it starts\ncdc_acm\nusbserial\n"
+	if err := os.WriteFile(path, []byte(conf), 0o644); err != nil {
+		return err
+	}
+	if load {
+		for _, m := range []string{"cdc_acm", "usbserial"} {
+			exec.Command("modprobe", "-q", m).Run() // built into the kernel or absent: nothing to load
+		}
 	}
 	return nil
 }

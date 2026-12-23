@@ -168,6 +168,7 @@ Give both Pis the same interval. Each parks its radio on a random key after thre
 | `KMS answered 401` | certificate CN is not the SAE the box expects |
 | `KMS answered 503` | box has no keys, QKD link down |
 | radio not reachable | USB cable, hub power, `qkdradio list` |
+| `operation not permitted` opening the radio | its USB driver loaded after the service started: `sudo systemctl restart qkdkms`; setup makes it load at every boot |
 | `REFUSING to key this radio` | the line names the setting and the CLI command that fixes it |
 | `no key confirmation after 4 proposals` | other Pi down, out of range, different region, preset or channel name |
 | `fails the key confirmation` | the boxes gave different keys, or a forged message; nothing was switched |
