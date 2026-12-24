@@ -140,7 +140,7 @@ func (c *Config) Validate() error {
 		bad("kms.protocol must be etsi014 or skip")
 	}
 	if !strings.HasPrefix(c.KMS.URL, "https://") {
-		bad("kms.url must be https: the box's ETSI 014 base, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
+		bad("kms.url must be https: box's ETSI 014 base, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
 	}
 	if c.KMS.LocalSAE == "" || c.KMS.RemoteSAE == "" {
 		bad("kms.local_sae_id and kms.remote_sae_id are required")

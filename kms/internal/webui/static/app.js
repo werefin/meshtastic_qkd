@@ -3,18 +3,18 @@
 
 const $ = id => document.getElementById(id);
 const HEADERS = { "Content-Type": "application/json", "X-QKD-UI": "1" };
-let skew = 0, view = null, signed = false, firstMode = false;
+let skew = 0, view = null, signed = false;
 let listenCtl = null, logsCtl = null, logsPaused = false, watchCtl = null;
 const seen = new Set();
 
 class SignedOut extends Error {}
 
-// call is a plain JSON request: session, sign-in, password
+// call is a plain JSON request: session, sign-in
 async function call(path, body) {
   const r = await fetch("/api/" + path, { method: "POST", headers: HEADERS, body: JSON.stringify(body || {}), cache: "no-store" });
   let d = {};
   try { d = await r.json(); } catch (_) { /* empty answer */ }
-  if (r.status === 401 && !["login", "first", "password"].includes(path)) { signedOut(); throw new SignedOut(d.error || "signed out"); }
+  if (r.status === 401 && path !== "login") { signedOut(); throw new SignedOut(d.error || "signed out"); }
   if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
   return d;
 }
@@ -146,26 +146,17 @@ async function readFiles(input) {
 const hasP12 = input => [...input.files].some(f => /\.(p12|pfx)$/i.test(f.name));
 
 // sign-in
-function showSignin(first, err) {
+function showSignin(err) {
   signed = false;
   stopStreams();
   $("app").hidden = $("svc").hidden = true;
   $("signin-form").hidden = false;
-  firstMode = first;
-  $("code-row").hidden = $("repeat-row").hidden = !first;
-  $("si-code").required = $("si-pass2").required = first;
-  $("si-pass").autocomplete = first ? "new-password" : "current-password";
-  $("signin-hint").textContent = first ? "First sign-in: code from sudo qkdkms ui, then a new password" : "";
   say("si-err", err);
-  (first ? $("si-code") : $("si-pass")).focus();
+  $("si-code").focus();
 }
 
-async function signedOut() {
-  if (!signed) return;
-  signed = false;
-  let first = false;
-  try { first = (await call("session")).first; } catch (_) { /* keep false */ }
-  showSignin(first, "Session ended");
+function signedOut() {
+  if (signed) showSignin("Session ended");
 }
 
 function signedIn() {
@@ -181,15 +172,9 @@ function signedIn() {
 
 $("signin-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const pass = $("si-pass").value;
   try {
-    if (firstMode) {
-      if (pass !== $("si-pass2").value) throw new Error("Passwords differ");
-      await call("first", { code: $("si-code").value, password: pass });
-    } else {
-      await call("login", { password: pass });
-    }
-    $("si-pass").value = $("si-pass2").value = $("si-code").value = "";
+    await call("login", { code: $("si-code").value });
+    $("si-code").value = "";
     say("si-err", "");
     signedIn();
   } catch (err) {
@@ -198,7 +183,7 @@ $("signin-form").addEventListener("submit", async e => {
 });
 $("logout").addEventListener("click", async () => {
   try { await call("logout"); } catch (_) { /* gone anyway */ }
-  showSignin(false);
+  showSignin();
 });
 
 // status: one stream from the Pi while the tab is visible, closed when hidden; countdown ticks locally
@@ -570,20 +555,6 @@ function stopStreams() {
   if (watchCtl) watchCtl.abort();
 }
 
-// password
-$("pw-form").addEventListener("submit", async e => {
-  e.preventDefault();
-  try {
-    if ($("pw-new").value !== $("pw-new2").value) throw new Error("Passwords differ");
-    await call("password", { old: $("pw-old").value, password: $("pw-new").value });
-    say("pw-msg", "Changed", true);
-  } catch (err) {
-    say("pw-msg", err.message);
-  } finally {
-    $("pw-old").value = $("pw-new").value = $("pw-new2").value = "";
-  }
-});
-
 // a link such as https://pi/#setup opens that block
 function openFromHash() {
   const d = $(location.hash.slice(1) + "-box");
@@ -594,8 +565,8 @@ window.addEventListener("hashchange", openFromHash);
 (async () => {
   try {
     const s = await call("session");
-    if (s.signed_in) { signedIn(); openFromHash(); } else showSignin(s.first);
+    if (s.signed_in) { signedIn(); openFromHash(); } else showSignin();
   } catch (e) {
-    showSignin(false, e.message);
+    showSignin(e.message);
   }
 })();

@@ -32,17 +32,29 @@ func cmdUI(args []string) {
 		return
 	}
 	fs := flag.NewFlagSet("ui", flag.ExitOnError)
-	port := fs.Int("port", 443, "HTTPS port of the web interface")
-	reset := fs.Bool("reset-password", false, "forget the password and print a new one-time code")
-	remove := fs.Bool("remove", false, "uninstall the web interface and the Pi's own Wi-Fi; the QKD service stays")
-	noHotspot := fs.Bool("no-hotspot", false, "leave the Pi's Wi-Fi as it is: the page is then reached over the building network")
-	newWifi := fs.Bool("new-wifi-password", false, "a new password for the Pi's own Wi-Fi")
+	port := fs.Int("port", 443, "HTTPS port of web interface")
+	newCode := fs.Bool("code", false, "only print a new one-time code: one sign-in within 15 minutes")
+	remove := fs.Bool("remove", false, "uninstall web interface and Pi's own Wi-Fi; QKD service stays")
+	noHotspot := fs.Bool("no-hotspot", false, "leave Pi's Wi-Fi as it is: page is then reached over building network")
+	newWifi := fs.Bool("new-wifi-password", false, "a new password for Pi's own Wi-Fi")
 	fs.Parse(args)
 	if !isRoot() {
-		die("the web interface installs a system service: run it with sudo")
+		die("web interface installs a system service: run it with sudo")
 	}
 	if *remove {
 		uiRemove()
+		return
+	}
+	if *newCode {
+		uid, gid, err := uiIDs()
+		if err != nil {
+			die("web interface not installed: sudo qkdkms ui")
+		}
+		code, err := webui.NewCode(uiState, uid, gid)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Printf("one-time code, one sign-in within 15 minutes: %s\n", code)
 		return
 	}
 	if *port < 1 || *port > 65535 {
@@ -52,12 +64,10 @@ func cmdUI(args []string) {
 	if _, err := user.Lookup(uiUser); err != nil {
 		run("useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", uiUser)
 	}
-	u, err := user.Lookup(uiUser)
+	uid, gid, err := uiIDs()
 	if err != nil {
 		die("user %s: %v", uiUser, err)
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
 
 	mkdir("/usr/local/bin", 0o755, 0, 0, true)
 	if err := installBinaries("/usr/local/bin"); err != nil {
@@ -70,13 +80,14 @@ func cmdUI(args []string) {
 	}
 	fp, err := webui.EnsureCert(uiState, uid, gid, extra...)
 	if err != nil {
-		die("certificate for the web interface: %v", err)
+		die("certificate for web interface: %v", err)
 	}
-	code := ""
-	if _, err := os.Stat(filepath.Join(uiState, webui.PasswordFile)); *reset || err != nil {
-		if code, err = webui.NewSetupCode(uiState, uid, gid); err != nil {
-			die("%v", err)
-		}
+	for _, old := range []string{"password", "setup-code"} {
+		os.Remove(filepath.Join(uiState, old)) // left by versions that signed in with a password
+	}
+	code, err := webui.NewCode(uiState, uid, gid)
+	if err != nil {
+		die("%v", err)
 	}
 
 	units := map[string]string{
@@ -112,16 +123,23 @@ func cmdUI(args []string) {
 			fmt.Printf("page: https://%s%s\n", a, suffix)
 		}
 	}
-	fmt.Printf("certificate SHA-256, compare it with the browser's warning: %s\n", fp)
-	if code != "" {
-		fmt.Printf("one-time code for the first sign-in: %s\n", code)
-	} else {
-		fmt.Println("sign in with your password; forgot it? sudo qkdkms ui -reset-password")
-	}
+	fmt.Printf("certificate SHA-256, compare it with browser's warning: %s\n", fp)
+	fmt.Printf("one-time code, one sign-in within 15 minutes: %s\nanother one: sudo qkdkms ui -code\n", code)
 	if h.ssid != "" {
-		fmt.Println("in 10 seconds this Pi's Wi-Fi becomes its own network: an SSH session over the building Wi-Fi ends there")
+		fmt.Println("in 10 seconds this Pi's Wi-Fi becomes its own network: an SSH session over building Wi-Fi ends there")
 		hotspotUpLater()
 	}
+}
+
+// uiIDs are the web interface user's uid and gid
+func uiIDs() (int, int, error) {
+	u, err := user.Lookup(uiUser)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return uid, gid, nil
 }
 
 // uiAddresses are the ways a laptop can reach the interface: the Pi's addresses, never the keys port's, then its .local name
@@ -160,15 +178,15 @@ func uiRemove() {
 	exec.Command("systemctl", "daemon-reload").Run()
 	os.RemoveAll(uiState)
 	exec.Command("userdel", uiUser).Run()
-	fmt.Println("web interface and the Pi's own Wi-Fi removed, building Wi-Fi back on autoconnect; the QKD service is untouched")
+	fmt.Println("web interface and Pi's own Wi-Fi removed, building Wi-Fi back on autoconnect; QKD service is untouched")
 }
 
 func uiServe(args []string) {
 	fs := flag.NewFlagSet("ui serve", flag.ExitOnError)
 	listen := fs.String("listen", ":443", "HTTPS address")
 	redirect := fs.String("redirect", ":80", "plain HTTP address that only redirects to HTTPS; empty for none")
-	state := fs.String("state", uiState, "password, one-time code and the interface's certificate")
-	sock := fs.String("admin", adminSock, "the root helper's socket")
+	state := fs.String("state", uiState, "one-time code and interface's certificate")
+	sock := fs.String("admin", adminSock, "root helper's socket")
 	fs.Parse(args)
 	harden.Process()
 
@@ -264,7 +282,7 @@ WantedBy=multi-user.target
 
 const adminSocketUnit = `# written by qkdkms ui
 [Unit]
-Description=Meshtastic QKD web interface: socket of the root helper, open to the web interface only
+Description=Meshtastic QKD web interface: socket of root helper, open to web interface only
 
 [Socket]
 ListenStream=/run/qkdkms-admin.sock

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net"
@@ -22,6 +23,8 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 	"form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 
 var pages = map[string]bool{"/": true, "/app.js": true, "/style.css": true, "/logo.svg": true}
+
+var errSignedOut = errors.New("signed out")
 
 // Server serves the page and the API; every API call is a POST with a JSON body and a custom header, so no other site can make one
 type Server struct {
@@ -61,7 +64,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=()")
 	h.Set("Cache-Control", "no-store")
 	if !s.HostOK(r.Host) {
-		http.Error(w, "unknown host name: use the Pi's address", http.StatusMisdirectedRequest)
+		http.Error(w, "unknown host name: use Pi's address", http.StatusMisdirectedRequest)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -113,31 +116,17 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/api/")
 	switch name {
 	case "session":
-		reply(w, http.StatusOK, map[string]bool{"signed_in": s.auth.Valid(r), "first": !s.auth.HasPassword()})
+		reply(w, http.StatusOK, map[string]bool{"signed_in": s.auth.Valid(r)})
 		return
-	case "login", "first", "password":
+	case "login":
 		var in struct {
-			Code     string `json:"code"`
-			Password string `json:"password"`
-			Old      string `json:"old"`
+			Code string `json:"code"`
 		}
 		if json.Unmarshal(body, &in) != nil {
 			reply(w, http.StatusBadRequest, apiError{"bad request"})
 			return
 		}
-		switch name {
-		case "login":
-			err = s.auth.Login(w, in.Password)
-		case "first":
-			err = s.auth.First(w, in.Code, in.Password)
-		default:
-			if !s.auth.Valid(r) {
-				reply(w, http.StatusUnauthorized, apiError{"sign in first"})
-				return
-			}
-			err = s.auth.Change(w, r, in.Old, in.Password)
-		}
-		if err != nil {
+		if err := s.auth.Login(w, in.Code); err != nil {
 			reply(w, http.StatusUnauthorized, apiError{err.Error()})
 			return
 		}
@@ -175,12 +164,15 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, op string, body
 	rc := http.NewResponseController(w)
 	enc := json.NewEncoder(w)
 	err := s.admin.Do(r.Context(), &req, func(ev Event) error {
+		if !s.auth.Valid(r) { // open stream keeps its session alive, and ends with it
+			return errSignedOut
+		}
 		if err := enc.Encode(ev); err != nil {
 			return err
 		}
 		return rc.Flush()
 	})
 	if err != nil {
-		enc.Encode(Event{Done: true, Err: "the root helper did not answer: " + err.Error()})
+		enc.Encode(Event{Done: true, Err: "root helper did not answer: " + err.Error()})
 	}
 }

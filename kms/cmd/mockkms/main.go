@@ -20,15 +20,15 @@ import (
 )
 
 func main() {
-	dir := flag.String("dir", "mockkms-pki", "where the mock PKI lives; delete it to start over")
-	hosts := flag.String("hosts", "127.0.0.1,localhost", "comma-separated names and IPs the Pis use to reach this machine, put in the KME certificates")
+	dir := flag.String("dir", "mockkms-pki", "where mock PKI lives; delete it to start over")
+	hosts := flag.String("hosts", "127.0.0.1,localhost", "comma-separated names and IPs Pis use to reach this machine, put in KME certificates")
 	addrA := flag.String("a", ":8443", "KME A listen address (Pi A, master)")
 	addrB := flag.String("b", ":9443", "KME B listen address (Pi B, slave)")
 	saeA := flag.String("sae-a", "SAE_A", "SAE ID of Pi A")
 	saeB := flag.String("sae-b", "SAE_B", "SAE ID of Pi B")
-	rate := flag.Float64("rate", 2, "keys per second the simulated QKD link distils")
+	rate := flag.Float64("rate", 2, "keys per second simulated QKD link distils")
 	maxKeys := flag.Int("max", 2000, "max_key_count")
-	initial := flag.Int("initial", 100, "keys in the buffer at start")
+	initial := flag.Int("initial", 100, "keys in buffer at start")
 	admin := flag.String("admin", "127.0.0.1:8080", "admin HTTP (link down/up, eavesdropper), keep it on localhost")
 	flag.Parse()
 

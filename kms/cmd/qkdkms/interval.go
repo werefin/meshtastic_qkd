@@ -38,7 +38,7 @@ func cmdInterval(args []string) {
 		die("%v", err)
 	}
 	if err := rewriteConfig(*path, c.Marshal()); errors.Is(err, os.ErrPermission) {
-		die("changing the interval rewrites %s: run it with sudo", *path)
+		die("changing interval rewrites %s: run it with sudo", *path)
 	} else if err != nil {
 		die("%v", err)
 	}
@@ -47,7 +47,7 @@ func cmdInterval(args []string) {
 		run("systemctl", "restart", "qkdkms")
 		fmt.Println("service restarted")
 	}
-	fmt.Printf("set the same on the other Pi: sudo qkdkms interval %s\n", fs.Arg(0))
+	fmt.Printf("set same on other Pi: sudo qkdkms interval %s\n", fs.Arg(0))
 }
 
 func failClosedText(age time.Duration) string {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeAdmin records what reaches the root helper and answers with one data event
@@ -36,7 +37,7 @@ func (f *fakeAdmin) count() int {
 func newTestServer(t *testing.T) (*Server, *fakeAdmin, string) {
 	t.Helper()
 	dir := t.TempDir()
-	code, err := NewSetupCode(dir, -1, -1)
+	code, err := NewCode(dir, -1, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +60,9 @@ func post(t *testing.T, h http.Handler, path, body string, cookie *http.Cookie) 
 
 func signIn(t *testing.T, s *Server, code string) *http.Cookie {
 	t.Helper()
-	w := post(t, s, "/api/first", `{"code":"`+code+`","password":"correct horse battery"}`, nil)
+	w := post(t, s, "/api/login", `{"code":"`+code+`"}`, nil)
 	if w.Code != 200 {
-		t.Fatalf("first sign-in: %d %s", w.Code, w.Body)
+		t.Fatalf("sign-in: %d %s", w.Code, w.Body)
 	}
 	cs := w.Result().Cookies()
 	if len(cs) != 1 {
@@ -146,29 +147,26 @@ func TestSignInRequired(t *testing.T) {
 	}
 }
 
-func TestFirstSignInAndSession(t *testing.T) {
+func TestCodeSignInAndSession(t *testing.T) {
 	s, fa, code := newTestServer(t)
 	var sess map[string]bool
 	json.Unmarshal(post(t, s, "/api/session", "{}", nil).Body.Bytes(), &sess)
-	if !sess["first"] || sess["signed_in"] {
+	if sess["signed_in"] {
 		t.Fatalf("session before sign-in: %v", sess)
 	}
-	if w := post(t, s, "/api/first", `{"code":"AAAA-BBBB-CCCC-DDDD","password":"correct horse battery"}`, nil); w.Code != 401 {
+	if w := post(t, s, "/api/login", `{"code":"AAAA-BBBB-CCCC-DDDD"}`, nil); w.Code != 401 {
 		t.Fatalf("wrong code: %d", w.Code)
 	}
 	s.auth.succeeded() // clear the back-off the wrong code started
-	if w := post(t, s, "/api/first", `{"code":"`+code+`","password":"short"}`, nil); w.Code != 401 {
-		t.Fatalf("short password: %d", w.Code)
-	}
 	c := signIn(t, s, code)
 	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || !strings.HasPrefix(c.Name, "__Host-") || c.Path != "/" {
 		t.Fatalf("session cookie attributes: %+v", c)
 	}
-	if _, err := os.Stat(filepath.Join(s.auth.dir, SetupCodeFile)); err == nil {
-		t.Fatal("setup code still on disk after use")
+	if _, err := os.Stat(filepath.Join(s.auth.dir, CodeFile)); err == nil {
+		t.Fatal("code still on disk after use")
 	}
-	if w := post(t, s, "/api/first", `{"code":"`+code+`","password":"another password"}`, nil); w.Code != 401 {
-		t.Fatal("setup code worked twice")
+	if w := post(t, s, "/api/login", `{"code":"`+code+`"}`, nil); w.Code != 401 {
+		t.Fatal("code worked twice")
 	}
 	w := post(t, s, "/api/status", "{}", c)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"done":true`) || fa.count() != 1 {
@@ -180,15 +178,59 @@ func TestFirstSignInAndSession(t *testing.T) {
 	}
 }
 
-func TestWrongPasswordBacksOff(t *testing.T) {
+func TestCodeExpires(t *testing.T) {
 	s, _, code := newTestServer(t)
-	signIn(t, s, code)
-	if w := post(t, s, "/api/login", `{"password":"wrong password 1"}`, nil); w.Code != 401 {
-		t.Fatal("wrong password accepted")
+	path := filepath.Join(s.auth.dir, CodeFile)
+	old := time.Now().Add(-codeLife - time.Minute)
+	os.Chtimes(path, old, old)
+	w := post(t, s, "/api/login", `{"code":"`+code+`"}`, nil)
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "expired") {
+		t.Fatalf("old code: %d %s", w.Code, w.Body)
 	}
-	w := post(t, s, "/api/login", `{"password":"correct horse battery"}`, nil)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("expired code still on disk")
+	}
+}
+
+func TestWrongCodeBacksOff(t *testing.T) {
+	s, _, code := newTestServer(t)
+	if w := post(t, s, "/api/login", `{"code":"AAAA-BBBB-CCCC-DDDD"}`, nil); w.Code != 401 {
+		t.Fatal("wrong code accepted")
+	}
+	w := post(t, s, "/api/login", `{"code":"`+code+`"}`, nil)
 	if w.Code != 401 || !strings.Contains(w.Body.String(), "try again") {
-		t.Fatalf("no back-off after a wrong password: %d %s", w.Code, w.Body)
+		t.Fatalf("no back-off after a wrong code: %d %s", w.Code, w.Body)
+	}
+}
+
+// streamAdmin sends events until the web process stops taking them, as the status stream does
+type streamAdmin struct{ started chan struct{} }
+
+func (f streamAdmin) Do(ctx context.Context, r *Request, fn func(Event) error) error {
+	close(f.started)
+	for fn(Event{Data: json.RawMessage(`{}`)}) == nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return nil
+}
+
+func TestSignOutEndsStreams(t *testing.T) {
+	dir := t.TempDir()
+	code, err := NewCode(dir, -1, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fa := streamAdmin{make(chan struct{})}
+	s := New(fa, dir, nil)
+	c := signIn(t, s, code)
+	done := make(chan struct{})
+	go func() { post(t, s, "/api/watch", "{}", c); close(done) }()
+	<-fa.started
+	post(t, s, "/api/logout", "{}", c)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream still open after sign-out")
 	}
 }
 
@@ -222,20 +264,5 @@ func TestSecretsWipedAfterForwarding(t *testing.T) {
 	}
 	if r.Op != "setup" {
 		t.Fatalf("op taken from the body instead of the path: %q", r.Op)
-	}
-}
-
-func TestPasswordHash(t *testing.T) {
-	h, err := hashPassword("correct horse battery")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !checkPassword(h, "correct horse battery") || checkPassword(h, "correct horse batterY") {
-		t.Fatal("password check wrong")
-	}
-	for _, bad := range []string{"", "plain", "pbkdf2-sha256$10$c2FsdA$aGFzaA", "md5$1$x$y"} {
-		if checkPassword(bad, "") {
-			t.Fatalf("malformed hash %q accepted", bad)
-		}
 	}
 }

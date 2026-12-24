@@ -63,11 +63,11 @@ sha256sum --ignore-missing -c SHA256SUMS
 sudo ./qkdkms ui
 ```
 
-It installs both binaries and the web interface, turns the Pi's Wi-Fi into its own network with no internet behind it, and prints that network's name and password, the SHA-256 of the certificate the Pi made for the page, and a one-time code. Ten seconds later the Wi-Fi switches over, so an SSH session over the building Wi-Fi still sees all of it. Join the Pi's network from a laptop or phone and open `https://10.42.0.1`; the browser warns once about the certificate, compare its SHA-256 with the one printed. Type the code, choose a password of 10 characters or more, open Setup, fill in the role, the box address, the two SAE IDs, the certificate bundle and the keys port, and apply. The page then shows the rotation live; certificates, the interval, the service, the radio, the check, the log and messages to the other Pi are all on it.
+It installs both binaries and the web interface, turns the Pi's Wi-Fi into its own network with no internet behind it, and prints that network's name and password, the SHA-256 of the certificate the Pi made for the page, and a one-time code. Ten seconds later the Wi-Fi switches over, so an SSH session over the building Wi-Fi still sees all of it. Join the Pi's network from a laptop or phone and open `https://10.42.0.1`; the browser warns once about the certificate, compare its SHA-256 with the one printed. Type the code, open Setup, fill in the role, the box address, the two SAE IDs, the certificate bundle and the keys port, and apply. The page then shows the rotation live; certificates, the interval, the service, the radio, the check, the log and messages to the other Pi are all on it.
 
 | command | when |
 |---|---|
-| `sudo qkdkms ui -reset-password` | password forgotten: prints a new one-time code |
+| `sudo qkdkms ui -code` | a new one-time code: one sign-in within 15 minutes, there is no password |
 | `sudo qkdkms ui -port 8443` | another HTTPS port than 443 |
 | `sudo qkdkms ui -new-wifi-password` | a new password for the Pi's own Wi-Fi |
 | `sudo qkdkms ui -no-hotspot` | keep the Pi's Wi-Fi as it is, the page is then reached over the building network |
@@ -171,7 +171,7 @@ Give both Pis the same interval. Each parks its radio on a random key after thre
 | `operation not permitted` opening the radio | its USB driver loaded after the service started: `sudo systemctl restart qkdkms`; setup makes it load at every boot |
 | `REFUSING to key this radio` | the line names the setting and the CLI command that fixes it |
 | `no key confirmation after 4 proposals` | other Pi down, out of range, different region, preset or channel name |
-| `fails the key confirmation` | the boxes gave different keys, or a forged message; nothing was switched |
+| `fails key confirmation` | the boxes gave different keys, or a forged message; nothing was switched |
 
 ### Releases and updates
 

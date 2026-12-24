@@ -307,10 +307,10 @@ const (
 func (e Exposure) Problems() []string {
 	var p []string
 	if e.BluetoothEnabled && e.BluetoothMode == BluetoothNoPIN {
-		p = append(p, "Bluetooth pairing needs no PIN, anyone in range can read the key: meshtastic --set bluetooth.mode RANDOM_PIN (or bluetooth.enabled false)")
+		p = append(p, "Bluetooth pairing needs no PIN, anyone in range can read key: meshtastic --set bluetooth.mode RANDOM_PIN (or bluetooth.enabled false)")
 	}
 	if e.AdminChannel {
-		p = append(p, "legacy admin channel is enabled, its key holders can read the QKD key remotely: meshtastic --set security.admin_channel_enabled false")
+		p = append(p, "legacy admin channel is enabled, its key holders can read QKD key remotely: meshtastic --set security.admin_channel_enabled false")
 	}
 	if e.IsManaged {
 		p = append(p, "radio is in managed mode, it ignores local admin and cannot be keyed: meshtastic --set security.is_managed false")
@@ -322,13 +322,13 @@ func (e Exposure) Problems() []string {
 func (e Exposure) Warnings() []string {
 	var w []string
 	if e.AdminKeys > 0 {
-		w = append(w, fmt.Sprintf("%d remote admin key(s) configured, their holders can read the QKD key over the mesh", e.AdminKeys))
+		w = append(w, fmt.Sprintf("%d remote admin key(s) configured, their holders can read QKD key over mesh", e.AdminKeys))
 	}
 	if e.BluetoothEnabled && e.BluetoothMode == BluetoothFixedPIN {
-		w = append(w, "Bluetooth uses a fixed PIN, anyone who knows it can read the key; RANDOM_PIN shows a fresh PIN on the screen")
+		w = append(w, "Bluetooth uses a fixed PIN, anyone who knows it can read key; RANDOM_PIN shows a fresh PIN on screen")
 	}
 	if e.BluetoothEnabled {
-		w = append(w, "a paired Bluetooth phone receives the channel key in its config download")
+		w = append(w, "a paired Bluetooth phone receives channel key in its config download")
 	}
 	return w
 }

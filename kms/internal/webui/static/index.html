@@ -18,10 +18,8 @@
 <main>
 <form id="signin-form" class="box signin" hidden>
   <img src="/logo.svg" alt="" width="64" height="64">
-  <p class="muted" id="signin-hint"></p>
-  <label id="code-row" hidden>One-time code<input id="si-code" class="mono" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false"></label>
-  <label>Password<input id="si-pass" type="password" autocomplete="current-password" required></label>
-  <label id="repeat-row" hidden>Repeat<input id="si-pass2" type="password" autocomplete="new-password"></label>
+  <p class="muted">New code: sudo qkdkms ui -code</p>
+  <label>One-time code<input id="si-code" class="mono" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX" spellcheck="false" required></label>
   <button class="primary" type="submit">Sign in</button>
   <p class="msg bad" id="si-err" hidden></p>
 </form>
@@ -146,16 +144,6 @@
   <summary>Log</summary>
   <div class="row"><button id="logs-pause">Pause</button><button id="logs-clear">Clear</button></div>
   <pre class="out tall" id="logs-out"></pre>
-</details>
-
-<details class="box" id="account-box">
-  <summary>Password</summary>
-  <form id="pw-form" class="grid">
-    <label>Current<input id="pw-old" type="password" autocomplete="current-password" required></label>
-    <label>New<input id="pw-new" type="password" autocomplete="new-password" placeholder="10+ characters" required></label>
-    <label>Repeat<input id="pw-new2" type="password" autocomplete="new-password" required></label>
-    <div><button type="submit">Change</button><p class="msg" id="pw-msg" hidden></p></div>
-  </form>
 </details>
 
 </div>

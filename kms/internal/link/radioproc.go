@@ -90,7 +90,7 @@ func (p *ProcRadio) Run(ctx context.Context) {
 				}
 			}
 			if err := sc.Err(); err != nil { // unread output would block the agent and the Wait below: stop it, the loop restarts it
-				p.Log.Error(logx.TagErr, "reading the radio agent: %v; restarting it", err)
+				p.Log.Error(logx.TagErr, "reading radio agent: %v; restarting it", err)
 				cmd.Process.Kill()
 			}
 		}()

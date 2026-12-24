@@ -64,15 +64,15 @@ func main() {
 func usage() {
 	fmt.Fprint(os.Stderr, `usage: qkdkms <command> [flags]
 
-  ui       web interface: install it once, then do everything from the browser
+  ui       web interface: install it once, then do everything from browser
   setup    everything, once per Pi (run with -h for its flags)
   check    verify certificates, QKD box, radio and host
-  status   what the running service is doing
-  interval [2m]     show or change how often a fresh key goes into the radio, same on both Pis
-  send     "text"   application message to the other Pi, AES-256-GCM under the application QKD key
-  listen            application messages from the other Pi, as they arrive
+  status   what running service is doing
+  interval [2m]     show or change how often a fresh key goes into radio, same on both Pis
+  send     "text"   application message to other Pi, AES-256-GCM under application QKD key
+  listen            application messages from other Pi, as they arrive
   certs    request | import | trust-kms | show
-  run      the service itself, started by systemd
+  run      service itself, started by systemd
   version
 `)
 	os.Exit(2)
@@ -195,7 +195,7 @@ func cmdRun(args []string) int {
 		log.Warn(logx.TagCfg, "memory NOT locked (LimitMEMLOCK=infinity missing?): keys could reach swap")
 	}
 	if c.Radio.Storage == "flash" {
-		log.Warn(logx.TagCfg, "radio.storage is flash: every rotation writes the radio's flash, keys rest there and the flash wears")
+		log.Warn(logx.TagCfg, "radio.storage is flash: every rotation writes radio's flash, keys rest there and flash wears")
 	}
 
 	kms, err := newKeyClient(c)
@@ -209,9 +209,9 @@ func cmdRun(args []string) int {
 	} else {
 		log.Info(logx.TagKey, "QKD box over %s: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, keyBuffer(st.StoredKeyCount))
 		if t := kms.TLS(); t.PostQuantum {
-			log.Info(logx.TagTLS, "session with the box: %s", t)
+			log.Info(logx.TagTLS, "session with box: %s", t)
 		} else {
-			log.Warn(logx.TagTLS, "session with the box: %s: keys reach this Pi under classical key exchange only", t)
+			log.Warn(logx.TagTLS, "session with box: %s: keys reach this Pi under classical key exchange only", t)
 		}
 	}
 	scancel()
@@ -248,11 +248,11 @@ func cmdRun(args []string) int {
 		p.OnEvent = node.RadioEvent
 	}
 
-	failClosed := "never, keeps the last key"
+	failClosed := "never, keeps last key"
 	if age := c.KeyMaxAge(); age > 0 {
 		failClosed = "after " + age.String()
 	}
-	via := "over the radio"
+	via := "over radio"
 	switch {
 	case c.Peer != "":
 		via = "over UDP with " + c.Peer
@@ -351,7 +351,7 @@ func cmdStatus(args []string) {
 	if s.Peer.Node != "" {
 		peer = fmt.Sprintf("radio %s, last heard %s", s.Peer.Node, ago(s.Peer.LastHeard))
 		if s.Peer.InStep {
-			peer += ", in step: last rotation confirmed over the air under the new key"
+			peer += ", in step: last rotation confirmed over air under new key"
 		}
 	}
 	fmt.Printf("other Pi: %s\n", peer)

@@ -94,7 +94,7 @@ func (c *Client) Status(ctx context.Context) (etsi014.Status, error) {
 		return etsi014.Status{}, err
 	}
 	if !cp.Key {
-		return etsi014.Status{}, errors.New("skip: the key provider does not serve keys")
+		return etsi014.Status{}, errors.New("skip: key provider does not serve keys")
 	}
 	if c.cfg.LocalID != "" && cp.LocalSystemID != c.cfg.LocalID {
 		return etsi014.Status{}, fmt.Errorf("skip: key provider calls this side %q, expected %q", logx.Clean(cp.LocalSystemID), c.cfg.LocalID)

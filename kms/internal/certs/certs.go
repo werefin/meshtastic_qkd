@@ -134,7 +134,7 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 	} else {
 		b, err := os.ReadFile(filepath.Join(dir, ClientKey))
 		if err != nil {
-			return Report{}, errors.New("no private key given and none on this Pi, run qkdkms certs request first or include the key")
+			return Report{}, errors.New("no private key given and none on this Pi, run qkdkms certs request first or include key")
 		}
 		_, ks, err := parsePEM(b)
 		if err != nil || len(ks) != 1 {
@@ -143,7 +143,7 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 		key = ks[0]
 	}
 	if r, ok := key.Public().(*rsa.PublicKey); ok && r.N.BitLen() < 2048 {
-		return Report{}, fmt.Errorf("RSA key of %d bits is too weak, 2048 is the minimum", r.N.BitLen())
+		return Report{}, fmt.Errorf("RSA key of %d bits is too weak, 2048 is minimum", r.N.BitLen())
 	}
 
 	pub, _ := x509.MarshalPKIXPublicKey(key.Public())
@@ -161,12 +161,12 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 		}
 	}
 	if leaf == nil {
-		return Report{}, errors.New("none of the certificates belongs to the private key")
+		return Report{}, errors.New("none of certificates belongs to private key")
 	}
 
 	now := time.Now()
 	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return Report{}, fmt.Errorf("certificate valid %s to %s, not now (is the Pi's clock right?)", leaf.NotBefore.Format(time.DateOnly), leaf.NotAfter.Format(time.DateOnly))
+		return Report{}, fmt.Errorf("certificate valid %s to %s, not now (is Pi's clock right?)", leaf.NotBefore.Format(time.DateOnly), leaf.NotAfter.Format(time.DateOnly))
 	}
 	if len(leaf.ExtKeyUsage) > 0 && !hasEKU(leaf, x509.ExtKeyUsageClientAuth) {
 		return Report{}, errors.New("certificate is not valid for TLS client authentication (no clientAuth extended key usage)")
@@ -174,10 +174,10 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 
 	r := describe(leaf)
 	if _, ok := key.Public().(*rsa.PublicKey); ok {
-		r.Warnings = append(r.Warnings, "RSA key: ask the box for an EC (P-256) certificate, or make the key here with qkdkms certs request")
+		r.Warnings = append(r.Warnings, "RSA key: ask box for an EC (P-256) certificate, or make key here with qkdkms certs request")
 	}
 	if leaf.Subject.CommonName != localSAE && localSAE != "" {
-		r.Warnings = append(r.Warnings, fmt.Sprintf("certificate CN %q differs from local SAE ID %q, some KMSes identify the SAE by CN", leaf.Subject.CommonName, localSAE))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("certificate CN %q differs from local SAE ID %q, some KMSes identify SAE by CN", leaf.Subject.CommonName, localSAE))
 	}
 	if time.Until(leaf.NotAfter) < 30*24*time.Hour {
 		r.Warnings = append(r.Warnings, "certificate expires within 30 days")
@@ -195,7 +195,7 @@ func Import(dir string, files []string, p12Pass []byte, localSAE string, o Owner
 		interPool.AddCert(c)
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, Intermediates: interPool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		r.Warnings = append(r.Warnings, "could not chain the certificate to a CA given here, the box may still accept it: "+err.Error())
+		r.Warnings = append(r.Warnings, "could not chain certificate to a CA given here, box may still accept it: "+err.Error())
 	}
 
 	if keyFromInput {
@@ -436,7 +436,7 @@ func parsePEM(b []byte) ([]*x509.Certificate, []crypto.Signer, error) {
 			keys = append(keys, k)
 			wipe(blk.Bytes)
 		case "ENCRYPTED PRIVATE KEY":
-			return nil, nil, errors.New("the private key is password-protected, decrypt it first: openssl pkey -in key.pem -out plain.pem")
+			return nil, nil, errors.New("private key is password-protected, decrypt it first: openssl pkey -in key.pem -out plain.pem")
 		}
 	}
 	return certs, keys, nil
