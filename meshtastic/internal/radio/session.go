@@ -319,7 +319,7 @@ func (s *Session) readLoop() {
 	for {
 		buf, err := fr.next()
 		if err != nil {
-			s.fail(fmt.Errorf("radio: %s dropped off the serial port (unplugged or rebooted): %w", s.Device, err))
+			s.fail(fmt.Errorf("radio: %s dropped off serial port (unplugged or rebooted): %w", s.Device, err))
 			return
 		}
 		m, err := parseFromRadio(buf)

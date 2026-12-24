@@ -37,7 +37,7 @@ func cmdAdmin() {
 	nc, err := net.FileConn(f)
 	f.Close()
 	if err != nil {
-		die("admin: started by systemd on the admin socket only")
+		die("admin: started by systemd on admin socket only")
 	}
 	uc, ok := nc.(*net.UnixConn)
 	if !ok || !adminPeer(uc) {
@@ -432,9 +432,9 @@ func setupArgs(f *webui.SetupForm) ([]string, [][]byte, error) {
 		return nil, nil, errors.New("protocol must be etsi014 or skip")
 	}
 	if u, err := url.Parse(f.KMS); err != nil || u.Scheme != "https" || u.Host == "" || text("box address", f.KMS, 512) != nil {
-		return nil, nil, errors.New("the box address must be an https:// URL")
+		return nil, nil, errors.New("box address must be an https:// URL")
 	}
-	for what, v := range map[string]string{"this Pi's ID": f.LocalSAE, "the other Pi's ID": f.RemoteSAE} {
+	for what, v := range map[string]string{"this Pi's ID": f.LocalSAE, "other Pi's ID": f.RemoteSAE} {
 		if strings.TrimSpace(v) == "" {
 			return nil, nil, fmt.Errorf("%s is required", what)
 		}
@@ -529,7 +529,7 @@ func adminSetup(req *webui.Request, out *adminOut) error {
 		args = append(args, "-certs="+strings.Join(paths, ","))
 		if p12 {
 			if len(req.Secret) == 0 {
-				return errors.New("the .p12 bundle needs its password")
+				return errors.New(".p12 bundle needs its password")
 			}
 			args = append(args, fmt.Sprintf("-p12-pass-file=/dev/fd/%d", 3+len(secrets)))
 			secrets = append(secrets, req.Secret)
@@ -540,7 +540,7 @@ func adminSetup(req *webui.Request, out *adminOut) error {
 
 func adminImport(req *webui.Request, out *adminOut) error {
 	if len(req.Files) == 0 {
-		return errors.New("choose the files to import")
+		return errors.New("choose files to import")
 	}
 	dir, paths, p12, err := stageUploads(req.Files)
 	if err != nil {
@@ -551,7 +551,7 @@ func adminImport(req *webui.Request, out *adminOut) error {
 	var secrets [][]byte
 	if p12 {
 		if len(req.Secret) == 0 {
-			return errors.New("the .p12 bundle needs its password")
+			return errors.New(".p12 bundle needs its password")
 		}
 		args = append(args, "-p12-pass-file=/dev/fd/3")
 		secrets = append(secrets, req.Secret)
@@ -625,13 +625,13 @@ func certsShow() webui.CertView {
 func adminFetch(out *adminOut) error {
 	c, err := config.Load(defaultConfig)
 	if c == nil {
-		return fmt.Errorf("set the Pi up first: %v", err)
+		return fmt.Errorf("set Pi up first: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	chain, err := certs.FetchServerChain(ctx, c.KMS.URL, c.CertsDir)
 	if err != nil {
-		return fmt.Errorf("%v (is the Pi on the box's keys port?)", err)
+		return fmt.Errorf("%v (is Pi on box's keys port?)", err)
 	}
 	var list []webui.CertReport
 	for _, x := range chain {
@@ -667,7 +667,7 @@ func adminSend(msg string, channel bool, out *adminOut) error {
 	json.NewEncoder(c).Encode(appRequest{Op: "send", Text: msg, Channel: channel})
 	var r appReply
 	if err := json.NewDecoder(c).Decode(&r); err != nil {
-		return fmt.Errorf("no answer from the service: %v", err)
+		return fmt.Errorf("no answer from service: %v", err)
 	}
 	if !r.OK {
 		return errors.New(r.Err)
@@ -692,7 +692,7 @@ func adminListen(ctx context.Context, out *adminOut) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return errors.New("the service stopped")
+			return errors.New("service stopped")
 		}
 		m.KeyID = ""
 		out.data(m)
@@ -701,7 +701,7 @@ func adminListen(ctx context.Context, out *adminOut) error {
 
 func adminRadio(req *webui.Request, out *adminOut) error {
 	if serviceState() == "active" {
-		return errors.New("the service holds the radio: stop it first")
+		return errors.New("service holds radio: stop it first")
 	}
 	dev := req.Value
 	if dev == "" {
@@ -722,7 +722,7 @@ func adminRadio(req *webui.Request, out *adminOut) error {
 	b, err := exec.CommandContext(ctx, radioPath(), "info", "-json", "-device="+dev, "-channel="+ch).Output()
 	var ri agentproto.RadioInfo
 	if err != nil || json.Unmarshal(b, &ri) != nil {
-		return errors.New("the radio did not answer: is it plugged in?")
+		return errors.New("radio did not answer: is it plugged in?")
 	}
 	ri.KeyFP = ""
 	out.data(ri)

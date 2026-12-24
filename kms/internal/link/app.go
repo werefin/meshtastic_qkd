@@ -130,7 +130,7 @@ func (n *Node) SendApp(ctx context.Context, text string) (uint32, error) {
 	a.mu.Lock()
 	if len(a.keys) == 0 || !a.keys[0].until.IsZero() {
 		a.mu.Unlock()
-		return 0, errors.New("no current application key: no rotation has completed, or the radio is parked")
+		return 0, errors.New("no current application key: no rotation has completed, or radio is parked")
 	}
 	k := a.keys[0]
 	payload := sealApp(k.aead, k.epoch, n.self(), []byte(text))
@@ -139,7 +139,7 @@ func (n *Node) SendApp(ctx context.Context, text string) (uint32, error) {
 	if err := n.radio.Send(ctx, agentproto.SlotQKD, PortApp, payload); err != nil {
 		return 0, err
 	}
-	n.log.Info(logx.TagSend, "application message, %d bytes, AES-256-GCM under app key_ID %s (epoch %d), on the QKD channel", len(text), k.id, k.epoch)
+	n.log.Info(logx.TagSend, "application message, %d bytes, AES-256-GCM under app key_ID %s (epoch %d), on QKD channel", len(text), k.id, k.epoch)
 	return k.epoch, nil
 }
 
@@ -213,12 +213,12 @@ func (n *Node) SendText(ctx context.Context, text string) (uint32, error) {
 	cur, parked, epoch := n.cur, n.parked, n.status.Epoch
 	n.mu.Unlock()
 	if cur == nil || parked {
-		return 0, errors.New("no current QKD key in the radio: no rotation has completed, or the radio is parked")
+		return 0, errors.New("no current QKD key in radio: no rotation has completed, or radio is parked")
 	}
 	if err := n.radio.Send(ctx, agentproto.SlotQKD, PortText, []byte(text)); err != nil {
 		return 0, err
 	}
-	n.log.Info(logx.TagSend, "channel message, %d bytes, under the QKD channel key (epoch %d)", len(text), epoch)
+	n.log.Info(logx.TagSend, "channel message, %d bytes, under QKD channel key (epoch %d)", len(text), epoch)
 	return epoch, nil
 }
 
@@ -235,7 +235,7 @@ func (n *Node) textInbound(ev agentproto.Event) {
 	n.app.mu.Lock()
 	n.app.deliverLocked(m)
 	n.app.mu.Unlock()
-	n.log.Info(logx.TagRecv, "channel message from %s, %d bytes, under the QKD channel key", m.From, len(ev.Payload))
+	n.log.Info(logx.TagRecv, "channel message from %s, %d bytes, under QKD channel key", m.From, len(ev.Payload))
 }
 
 // Subscribe delivers decrypted messages, starting with the last few held in memory; cancel stops it

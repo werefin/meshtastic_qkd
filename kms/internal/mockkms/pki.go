@@ -67,7 +67,7 @@ func (p PKI) loadOrMakeCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
 		cb, _ := pem.Decode(b)
 		kblk, _ := pem.Decode(kb)
 		if cb == nil || kblk == nil {
-			return nil, nil, fmt.Errorf("mock CA files in %s are damaged, delete the directory", p.Dir)
+			return nil, nil, fmt.Errorf("mock CA files in %s are damaged, delete directory", p.Dir)
 		}
 		cert, err := x509.ParseCertificate(cb.Bytes)
 		if err != nil {

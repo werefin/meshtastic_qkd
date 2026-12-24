@@ -1,7 +1,6 @@
 package webui
 
 import (
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,26 +10,24 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	PasswordFile  = "password"
-	SetupCodeFile = "setup-code"
-	cookieName    = "__Host-qkdui"
-	iterations    = 600_000
-	minPassword   = 10
-	idleTimeout   = 30 * time.Minute
-	maxSession    = 12 * time.Hour
-	maxSessions   = 16
+	CodeFile    = "code"
+	cookieName  = "__Host-qkdui"
+	codeLife    = 15 * time.Minute
+	idleTimeout = 30 * time.Minute
+	maxSession  = 12 * time.Hour
+	maxSessions = 16
 )
 
 type session struct{ created, seen time.Time }
 
-// Auth signs the operator in: a one-time setup code the first time, then a password; sessions live in memory only
+// Auth signs the operator in with a one-time code from sudo qkdkms ui -code, no password anywhere
+// sessions live in memory only
 type Auth struct {
 	dir      string
 	tryMu    sync.Mutex // one attempt at a time, so the back-off holds
@@ -42,14 +39,8 @@ type Auth struct {
 
 func NewAuth(dir string) *Auth { return &Auth{dir: dir, sessions: map[[32]byte]session{}} }
 
-// HasPassword is false until the first sign-in with the setup code chose one
-func (a *Auth) HasPassword() bool {
-	_, err := os.Stat(filepath.Join(a.dir, PasswordFile))
-	return err == nil
-}
-
-// NewSetupCode writes a fresh one-time code, about 80 bits, and forgets the password; uid and gid own the file when set
-func NewSetupCode(dir string, uid, gid int) (string, error) {
+// NewCode writes a fresh one-time code, about 80 bits, good for one sign-in within 15 minutes; uid and gid own the file when set
+func NewCode(dir string, uid, gid int) (string, error) {
 	const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 	b := make([]byte, 16)
 	rand.Read(b)
@@ -61,8 +52,7 @@ func NewSetupCode(dir string, uid, gid int) (string, error) {
 		sb.WriteByte(alphabet[int(v)%len(alphabet)])
 	}
 	code := sb.String()
-	os.Remove(filepath.Join(dir, PasswordFile))
-	if err := writeSecret(filepath.Join(dir, SetupCodeFile), []byte(code+"\n"), uid, gid); err != nil {
+	if err := writeSecret(filepath.Join(dir, CodeFile), []byte(code+"\n"), uid, gid); err != nil {
 		return "", err
 	}
 	return code, nil
@@ -82,22 +72,28 @@ func (a *Auth) failed() error {
 	defer a.mu.Unlock()
 	a.fails++
 	a.next = time.Now().Add(min(time.Second<<min(a.fails-1, 6), time.Minute))
-	return errors.New("wrong password or code")
+	return errors.New("wrong code")
 }
 
-// First trades the setup code for a password and a session
-func (a *Auth) First(w http.ResponseWriter, code, password string) error {
+// Login spends the one-time code on a session
+func (a *Auth) Login(w http.ResponseWriter, code string) error {
 	a.tryMu.Lock()
 	defer a.tryMu.Unlock()
 	if err := a.gate(); err != nil {
 		return err
 	}
-	if a.HasPassword() {
-		return errors.New("a password is already set: sign in with it")
-	}
-	want, err := os.ReadFile(filepath.Join(a.dir, SetupCodeFile))
+	path := filepath.Join(a.dir, CodeFile)
+	fi, err := os.Stat(path)
 	if err != nil {
-		return errors.New("no setup code on this Pi: run sudo qkdkms ui once more")
+		return errors.New("no code on this Pi: sudo qkdkms ui -code")
+	}
+	if time.Since(fi.ModTime()) > codeLife {
+		os.Remove(path)
+		return errors.New("code expired: sudo qkdkms ui -code")
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		return errors.New("no code on this Pi: sudo qkdkms ui -code")
 	}
 	norm := func(s string) []byte {
 		return []byte(strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(s))))
@@ -105,65 +101,10 @@ func (a *Auth) First(w http.ResponseWriter, code, password string) error {
 	if subtle.ConstantTimeCompare(norm(code), norm(string(want))) != 1 {
 		return a.failed()
 	}
-	if err := a.setPassword(password); err != nil {
-		return err
-	}
-	os.Remove(filepath.Join(a.dir, SetupCodeFile))
+	os.Remove(path)
 	a.succeeded()
 	a.start(w)
 	return nil
-}
-
-// Login checks the password and opens a session
-func (a *Auth) Login(w http.ResponseWriter, password string) error {
-	a.tryMu.Lock()
-	defer a.tryMu.Unlock()
-	if err := a.gate(); err != nil {
-		return err
-	}
-	stored, err := os.ReadFile(filepath.Join(a.dir, PasswordFile))
-	if err != nil {
-		return errors.New("no password yet: sign in with the setup code")
-	}
-	if !checkPassword(strings.TrimSpace(string(stored)), password) {
-		return a.failed()
-	}
-	a.succeeded()
-	a.start(w)
-	return nil
-}
-
-// Change replaces the password after checking the current one; every other session ends
-func (a *Auth) Change(w http.ResponseWriter, r *http.Request, old, password string) error {
-	a.tryMu.Lock()
-	defer a.tryMu.Unlock()
-	if err := a.gate(); err != nil {
-		return err
-	}
-	stored, err := os.ReadFile(filepath.Join(a.dir, PasswordFile))
-	if err != nil || !checkPassword(strings.TrimSpace(string(stored)), old) {
-		return a.failed()
-	}
-	if err := a.setPassword(password); err != nil {
-		return err
-	}
-	a.succeeded()
-	a.mu.Lock()
-	clear(a.sessions)
-	a.mu.Unlock()
-	a.start(w)
-	return nil
-}
-
-func (a *Auth) setPassword(p string) error {
-	if len([]rune(p)) < minPassword {
-		return fmt.Errorf("the password needs at least %d characters", minPassword)
-	}
-	h, err := hashPassword(p)
-	if err != nil {
-		return err
-	}
-	return writeSecret(filepath.Join(a.dir, PasswordFile), []byte(h+"\n"), -1, -1)
 }
 
 func (a *Auth) succeeded() {
@@ -241,35 +182,6 @@ func sessionKey(r *http.Request) ([32]byte, bool) {
 		return [32]byte{}, false
 	}
 	return sha256.Sum256(tok), true
-}
-
-func hashPassword(p string) (string, error) {
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	dk, err := pbkdf2.Key(sha256.New, p, salt, iterations, 32)
-	if err != nil {
-		return "", err
-	}
-	enc := base64.RawStdEncoding.EncodeToString
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", iterations, enc(salt), enc(dk)), nil
-}
-
-func checkPassword(stored, p string) bool {
-	f := strings.Split(stored, "$")
-	if len(f) != 4 || f[0] != "pbkdf2-sha256" {
-		return false
-	}
-	iter, err := strconv.Atoi(f[1])
-	if err != nil || iter < 100_000 || iter > 10_000_000 {
-		return false
-	}
-	salt, err1 := base64.RawStdEncoding.DecodeString(f[2])
-	want, err2 := base64.RawStdEncoding.DecodeString(f[3])
-	if err1 != nil || err2 != nil || len(want) != 32 {
-		return false
-	}
-	got, err := pbkdf2.Key(sha256.New, p, salt, iter, 32)
-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
 // writeSecret replaces a file in one rename, mode 600, owned by uid:gid when those are not -1

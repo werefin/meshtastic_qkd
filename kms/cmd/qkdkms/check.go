@@ -41,7 +41,7 @@ func cmdCheck(args []string) int {
 		line("FAIL", "config", err.Error())
 		return 1
 	}
-	via := "over the radio, control channel " + strconv.Itoa(c.Radio.ControlChannel)
+	via := "over radio, control channel " + strconv.Itoa(c.Radio.ControlChannel)
 	if c.Peer != "" {
 		via = "over UDP with " + c.Peer
 	}
@@ -67,21 +67,21 @@ func cmdCheck(args []string) int {
 		cancel()
 		switch {
 		case err != nil && strings.Contains(err.Error(), "protocol version"):
-			line("FAIL", "QKD box", "the box does not offer TLS 1.3, which this system requires: enable TLS 1.3 on the box's keys port")
+			line("FAIL", "QKD box", "box does not offer TLS 1.3, which this system requires: enable TLS 1.3 on box's keys port")
 		case err != nil:
-			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in the keys port? box address %s?)", err, c.KMS.URL))
+			line("FAIL", "QKD box", fmt.Sprintf("%v (cable in keys port? box address %s?)", err, c.KMS.URL))
 		default:
 			line("OK", "QKD box", fmt.Sprintf("%s over mutual TLS: %s to %s, %d-bit keys, %s", protocolName(c), st.SourceKME, st.TargetKME, st.KeySize, keyBuffer(st.StoredKeyCount)))
 			if st.KeySize != 0 && st.KeySize != c.KMS.KeyBits {
 				line("WARN", "", fmt.Sprintf("box default is %d bits, qkdkms asks for %d", st.KeySize, c.KMS.KeyBits))
 			}
 			if st.StoredKeyCount == 0 {
-				line("WARN", "", "key buffer empty: is the QKD link up?")
+				line("WARN", "", "key buffer empty: is QKD link up?")
 			}
 			if t := kms.TLS(); t.PostQuantum {
 				line("OK", "", "TLS: "+t.String())
 			} else {
-				line("WARN", "", "TLS: "+t.String()+": the box offers no post-quantum key exchange, keys reach the Pi under classical TLS")
+				line("WARN", "", "TLS: "+t.String()+": box offers no post-quantum key exchange, keys reach Pi under classical TLS")
 			}
 		}
 	}
@@ -101,7 +101,7 @@ func cmdCheck(args []string) int {
 	} else {
 		out, err := exec.Command(radioBinary(c), "info", "-json", "-device", c.Radio.Device, "-channel", strconv.Itoa(c.Radio.Channel)).Output()
 		if err != nil {
-			line("FAIL", "radio", "not reachable: is it plugged in, and the service stopped? (qkdradio list)")
+			line("FAIL", "radio", "not reachable: is it plugged in, and service stopped? (qkdradio list)")
 		} else {
 			ri = &agentproto.RadioInfo{}
 			json.Unmarshal(out, ri)
@@ -114,7 +114,7 @@ func cmdCheck(args []string) int {
 		}
 		line(state, "radio", fmt.Sprintf("%s firmware %s, %s %s, bluetooth %s", ri.Node, ri.Firmware, ri.Region, ri.Preset, ri.Bluetooth))
 		if ri.Region == "UNSET" {
-			line("FAIL", "", "region UNSET, the radio will not transmit: meshtastic --set lora.region EU_868")
+			line("FAIL", "", "region UNSET, radio will not transmit: meshtastic --set lora.region EU_868")
 		}
 		for _, p := range ri.Problems {
 			line("FAIL", "", p)
@@ -122,12 +122,12 @@ func cmdCheck(args []string) int {
 		for _, w := range ri.Warnings {
 			line("WARN", "", w)
 		}
-		line("INFO", "", "the other Pi's radio must use the same region, preset and primary channel name ("+strconv.Quote(ri.PrimaryName)+")")
+		line("INFO", "", "other Pi's radio must use same region, preset and primary channel name ("+strconv.Quote(ri.PrimaryName)+")")
 	}
 
 	// the host
 	if b, err := os.ReadFile("/proc/swaps"); err == nil && strings.Count(strings.TrimSpace(string(b)), "\n") > 0 {
-		line("WARN", "host", "swap is on; the service locks its memory anyway, turning swap off is defence in depth: sudo dphys-swapfile swapoff && sudo systemctl disable dphys-swapfile")
+		line("WARN", "host", "swap is on; service locks its memory anyway, turning swap off is defence in depth: sudo dphys-swapfile swapoff && sudo systemctl disable dphys-swapfile")
 	} else {
 		line("OK", "host", "no swap")
 	}

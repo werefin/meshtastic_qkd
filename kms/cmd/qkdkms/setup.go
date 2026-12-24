@@ -23,29 +23,29 @@ import (
 func cmdSetup(args []string) {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
 	role := fs.String("role", "", "master (this Pi's box serves enc_keys, drives rotation), slave, or bench (one box, two radios on this Pi)")
-	kmsURL := fs.String("kms", "", "the box on its keys port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
-	protocol := fs.String("protocol", "etsi014", "how the box delivers keys: etsi014 or skip")
+	kmsURL := fs.String("kms", "", "box on its keys port: ETSI 014 base URL, e.g. https://192.168.10.1/api/v1/keys, or its SKIP address")
+	protocol := fs.String("protocol", "etsi014", "how box delivers keys: etsi014 or skip")
 	local := fs.String("local-sae", "", "this Pi's SAE ID on its box")
-	remote := fs.String("remote-sae", "", "the other Pi's SAE ID")
-	certFiles := fs.String("certs", "", "comma-separated: client certificate, its key and the CA (PEM), or one .p12/.pfx bundle from the box")
-	passFile := fs.String("p12-pass-file", "", "file holding the bundle password; without it you are asked")
-	trust := fs.Bool("trust-kms", false, "fetch the box's server certificate now and trust it after showing its fingerprint (box must be reachable)")
-	keysport := fs.String("keysport", "", "interface cabled to the box's keys port, e.g. eth0; enables the firewall on it")
-	ip := fs.String("ip", "", "static address on the keys port, e.g. 192.168.10.20/24 (default: DHCP)")
-	firewall := fs.Bool("firewall", true, "with -keysport: the keys port talks to the box and nothing else")
-	interval := fs.Duration("interval", 2*time.Minute, "how often a fresh key goes into the radio")
-	maxAge := fs.String("max-key-age", "", "park the radio on a random key after this long without a rotation; empty: 3 x interval, 0: never")
-	channel := fs.Int("channel", 0, "radio channel slot carrying the QKD key (0 = primary)")
-	control := fs.Int("control-channel", 1, "radio channel slot the two Pis coordinate on")
-	device := fs.String("device", "auto", "radio serial device, auto finds the one attached")
-	device2 := fs.String("device2", "", "bench only: the second radio's serial device (qkdradio list)")
-	hops := fs.Int("hop-limit", 0, "0 when the two radios hear each other directly, 1 to 3 only with relays between the buildings")
-	requirePQ := fs.Bool("require-pq", false, "refuse a TLS session with the box that lacks the post-quantum key exchange")
+	remote := fs.String("remote-sae", "", "other Pi's SAE ID")
+	certFiles := fs.String("certs", "", "comma-separated: client certificate, its key and CA (PEM), or one .p12/.pfx bundle from box")
+	passFile := fs.String("p12-pass-file", "", "file holding bundle password; without it you are asked")
+	trust := fs.Bool("trust-kms", false, "fetch box's server certificate now and trust it after showing its fingerprint (box must be reachable)")
+	keysport := fs.String("keysport", "", "interface cabled to box's keys port, e.g. eth0; enables firewall on it")
+	ip := fs.String("ip", "", "static address on keys port, e.g. 192.168.10.20/24 (default: DHCP)")
+	firewall := fs.Bool("firewall", true, "with -keysport: keys port talks to box and nothing else")
+	interval := fs.Duration("interval", 2*time.Minute, "how often a fresh key goes into radio")
+	maxAge := fs.String("max-key-age", "", "park radio on a random key after this long without a rotation; empty: 3 x interval, 0: never")
+	channel := fs.Int("channel", 0, "radio channel slot carrying QKD key (0 = primary)")
+	control := fs.Int("control-channel", 1, "radio channel slot two Pis coordinate on")
+	device := fs.String("device", "auto", "radio serial device, auto finds one attached")
+	device2 := fs.String("device2", "", "bench only: second radio's serial device (qkdradio list)")
+	hops := fs.Int("hop-limit", 0, "0 when two radios hear each other directly, 1 to 3 only with relays between buildings")
+	requirePQ := fs.Bool("require-pq", false, "refuse a TLS session with box that lacks post-quantum key exchange")
 	appLayer := fs.Bool("app-layer", true, "a second QKD key per rotation for qkdkms send / listen")
-	peer := fs.String("peer", "", "only if the two Pis' networks route to each other: other Pi as host:"+config.DefaultPort)
-	secret := fs.String("pairing-secret", "", "optional hex, same on both Pis, makes the control channel confidential; \"new\" makes one")
-	secretFile := fs.String("pairing-secret-file", "", "read the pairing secret from this file instead, it stays out of the process list")
-	noStart := fs.Bool("no-start", false, "install but do not start the service")
+	peer := fs.String("peer", "", "only if two Pis' networks route to each other: other Pi as host:"+config.DefaultPort)
+	secret := fs.String("pairing-secret", "", "optional hex, same on both Pis, makes control channel confidential; \"new\" makes one")
+	secretFile := fs.String("pairing-secret-file", "", "read pairing secret from this file instead, it stays out of process list")
+	noStart := fs.Bool("no-start", false, "install but do not start service")
 	root := fs.String("root", "/", "install under this directory instead of / (dry runs, tests)")
 	fs.Parse(args)
 
@@ -62,7 +62,7 @@ func cmdSetup(args []string) {
 	c := config.Default(*role)
 	if old, _ := config.Load(cfgPath); old != nil {
 		c = old
-		fmt.Printf("keeping %s, changing only the flags given\n", cfgPath)
+		fmt.Printf("keeping %s, changing only flags given\n", cfgPath)
 	}
 	if given["role"] {
 		c.Role = *role
@@ -132,7 +132,7 @@ func cmdSetup(args []string) {
 	if given["pairing-secret"] {
 		if *secret == "new" {
 			*secret = randomHex(32)
-			fmt.Printf("pairing secret, give the other Pi the same: -pairing-secret %s\n", *secret)
+			fmt.Printf("pairing secret, give other Pi same: -pairing-secret %s\n", *secret)
 		}
 		c.PairingSecret = *secret
 	}
@@ -234,7 +234,7 @@ func cmdSetup(args []string) {
 	if err := os.WriteFile(unitPath, []byte(unit(c, box, *firewall && *keysport != "")), 0o644); err != nil {
 		die("%v", err)
 	}
-	step("service %s (sandboxed: no capabilities, read-only system, network limited to the box)", unitPath)
+	step("service %s (sandboxed: no capabilities, read-only system, network limited to box)", unitPath)
 	if real {
 		run("systemctl", "daemon-reload")
 		run("systemctl", "enable", "qkdkms")
@@ -246,7 +246,7 @@ func cmdSetup(args []string) {
 
 	fmt.Println("done")
 	if !certsOK {
-		fmt.Println("trust the box's CA, once the Pi is on its keys port, if the bundle had none: sudo qkdkms certs trust-kms")
+		fmt.Println("trust box's CA, once Pi is on its keys port, if bundle had none: sudo qkdkms certs trust-kms")
 		fmt.Println("start: sudo systemctl start qkdkms")
 	}
 	fmt.Println("check everything: sudo qkdkms check")
@@ -302,7 +302,7 @@ func unit(c *config.Config, box hostPort, firewalled bool) string {
 	}
 	return fmt.Sprintf(`# written by qkdkms setup
 [Unit]
-Description=qkdkms %s: fresh QKD keys from the QKD box into the LoRa radio
+Description=qkdkms %s: fresh QKD keys from QKD box into LoRa radio
 Wants=network-online.target
 After=%s
 
@@ -373,7 +373,7 @@ func installFirewall(iface string, box hostPort, peer string) error {
 		return errors.New("nft not found: sudo apt install nftables, then run setup again")
 	}
 	if box.ip == "" {
-		return errors.New("the box's address in kms.url does not resolve")
+		return errors.New("box's address in kms.url does not resolve")
 	}
 	fam := "ip"
 	if strings.Contains(box.ip, ":") {
@@ -420,7 +420,7 @@ table inet qkdkms {
 	}
 	svc := fmt.Sprintf(`# written by qkdkms setup
 [Unit]
-Description=qkdkms: the QKD box keys port talks to the box only
+Description=qkdkms: QKD box keys port talks to box only
 Wants=network-pre.target
 Before=network-pre.target qkdkms.service
 
@@ -509,7 +509,7 @@ func installBinaries(dir string) error {
 			continue
 		}
 		if err := copyFile(src, dst, 0o755); err != nil {
-			return fmt.Errorf("installing %s: %v (keep qkdkms and qkdradio in the same folder)", name, err)
+			return fmt.Errorf("installing %s: %v (keep qkdkms and qkdradio in same folder)", name, err)
 		}
 	}
 	return nil

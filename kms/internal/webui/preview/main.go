@@ -31,7 +31,7 @@ import (
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8443", "address, localhost only by default")
 	interval := flag.Duration("interval", 2*time.Minute, "simulated rotation interval; 20s shows rotations quickly")
-	open := flag.Bool("signed-in", false, "skip the sign-in: every browser gets a session (screenshots)")
+	open := flag.Bool("signed-in", false, "skip sign-in: every browser gets a session (screenshots)")
 	flag.Parse()
 
 	dir, err := os.MkdirTemp("", "qkdkms-ui-preview-")
@@ -43,7 +43,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	code, err := webui.NewSetupCode(dir, -1, -1)
+	code, err := webui.NewCode(dir, -1, -1)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -59,17 +59,17 @@ func main() {
 	}
 	srv := &http.Server{Addr: *addr, Handler: h, TLSConfig: tc, ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: 10 * time.Second}
 	fmt.Printf("Meshtastic QKD web interface preview, simulated master Pi, rotation every %s\npage: https://%s\n", *interval, strings.Replace(*addr, "127.0.0.1", "localhost", 1))
-	fmt.Printf("certificate SHA-256, compare it with the browser's warning: %s\n", fp)
+	fmt.Printf("certificate SHA-256, compare it with browser's warning: %s\n", fp)
 	if !*open {
-		fmt.Printf("one-time code for the first sign-in: %s\n", code)
+		fmt.Printf("one-time code, one sign-in within 15 minutes: %s\n", code)
 	}
 	log.Fatal(srv.ListenAndServeTLS("", ""))
 }
 
-// autoSession signs in once with the setup code and hands that session to every request without one
+// autoSession signs in once with the one-time code and hands that session to every request without one
 func autoSession(ui *webui.Server, code string) http.Handler {
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "https://localhost/api/first", strings.NewReader(`{"code":"`+code+`","password":"preview-password"}`))
+	req := httptest.NewRequest("POST", "https://localhost/api/login", strings.NewReader(`{"code":"`+code+`"}`))
 	req.Header.Set("X-QKD-UI", "1")
 	ui.ServeHTTP(rec, req)
 	cookies := rec.Result().Cookies()
@@ -106,7 +106,7 @@ func newSim(interval time.Duration) *sim {
 		subs: map[chan link.AppMessage]bool{}, logSubs: map[chan string]bool{}}
 	s.next, s.lastOK, s.heard, s.rotations = s.activated.Add(interval), s.activated, s.activated, 40
 	for i := 0; i < 6; i++ {
-		s.addLog("INFO", "ROT", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.4s, slave answered under the new key", 35+i))
+		s.addLog("INFO", "ROT", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.4s, slave answered under new key", 35+i))
 	}
 	go s.run()
 	return s
@@ -149,9 +149,9 @@ func (s *sim) run() {
 			s.stock -= 2
 			s.activated, s.lastOK, s.heard = time.Now(), time.Now(), time.Now()
 			s.next = s.activated.Add(s.interval)
-			s.addLog("INFO", "KEY", fmt.Sprintf("epoch %d: enc_keys gave key_ID [hidden] (256 bits, check value [hidden]), proposing over the radio", s.epoch))
+			s.addLog("INFO", "KEY", fmt.Sprintf("epoch %d: enc_keys gave key_ID [hidden] (256 bits, check value [hidden]), proposing over radio", s.epoch))
 			s.addLog("INFO", "AIR", fmt.Sprintf("epoch %d: ACCEPT from !b7c2e4a1, key confirmation verified", s.epoch))
-			s.addLog("INFO", "OK", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.1s, slave answered under the new key", s.epoch))
+			s.addLog("INFO", "OK", fmt.Sprintf("epoch %d: key_ID [hidden] active on both radios in 3.1s, slave answered under new key", s.epoch))
 		}
 		if n++; n%40 == 0 && s.service == "active" {
 			s.say(chatter[(n/40)%len(chatter)], "!b7c2e4a1", link.LayerApp)
@@ -172,7 +172,7 @@ func (s *sim) statusFile() json.RawMessage {
 	st.KMS.StoredKeys = s.stock
 	st.Radio = &agentproto.RadioInfo{Device: "/dev/ttyACM0", Node: "!a3f09c12", Firmware: "2.7.15", Hardware: "WIO_TRACKER_L1",
 		Region: "EU_868", Preset: "LONG_FAST", UsePreset: true, PrimaryName: "qkd", Channel: 0, ChannelName: "qkd", Control: 1, Storage: "ram", Bluetooth: "off"}
-	st.Last = "settled: radio confirmed the key, no reboot"
+	st.Last = "settled: radio confirmed key, no reboot"
 	b, _ := json.Marshal(st)
 	return b
 }
@@ -237,18 +237,18 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 		if req.Setup == nil || (req.Setup.Role != "master" && req.Setup.Role != "slave") {
 			return end(errors.New("role must be master or slave"))
 		}
-		lines("keeping /etc/qkdkms/config.json, changing only the flags given", "qkdkms setup, "+req.Setup.Role+", preview",
+		lines("keeping /etc/qkdkms/config.json, changing only flags given", "qkdkms setup, "+req.Setup.Role+", preview",
 			"directories /etc/qkdkms (root:qkdkms 750), /var/lib/qkdkms (qkdkms 700)", "binaries in /usr/local/bin: qkdkms, qkdradio",
 			"config /etc/qkdkms/config.json", "keys port eth0: 192.168.10.20/24, no default route through it",
 			"firewall on eth0: only 192.168.10.1:443, nothing inbound",
-			"service /etc/systemd/system/qkdkms.service (sandboxed: no capabilities, read-only system, network limited to the box)", "service started")
+			"service /etc/systemd/system/qkdkms.service (sandboxed: no capabilities, read-only system, network limited to box)", "service started")
 	case "check":
-		lines("[OK] config: master, SAE_A to SAE_B, every "+short(s.interval)+", coordinating over the radio, control channel 1",
+		lines("[OK] config: master, SAE_A to SAE_B, every "+short(s.interval)+", coordinating over radio, control channel 1",
 			"[OK] certificates: CN=SAE_A, valid until 2027-12-31, key readable by root:qkdkms only",
 			"[OK] QKD box: ETSI GS QKD 014 over mutual TLS: KME_A to KME_B, 256-bit keys, key buffer 1834",
 			"[OK] TLS: TLS 1.3, X25519MLKEM768 (post-quantum hybrid), TLS_AES_128_GCM_SHA256",
 			"[OK] radio: !a3f09c12 firmware 2.7.15, EU_868 LONG_FAST, bluetooth off",
-			"[INFO] the other Pi's radio must use the same region, preset and primary channel name (\"qkd\")",
+			"[INFO] other Pi's radio must use same region, preset and primary channel name (\"qkd\")",
 			"[OK] host: no swap", "[OK] keys port firewall active", "[OK] service: running", "", "all good")
 	case "certs-show":
 		data(webui.CertView{Client: &webui.CertReport{Subject: "CN=SAE_A", Issuer: "CN=QKD box CA", NotAfter: "2027-12-31",
@@ -260,10 +260,10 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 			{Subject: "CN=192.168.10.1", Issuer: "CN=QKD box CA", NotAfter: "2028-06-30", SHA256: "A1:07:3E:C9:52:8D:F4:16:BB:20:7A:E5:39:C1:0F:68:94:DE:23:5B:70:AF:C6:12:8E:4D:F9:31:B7:05:6A:E2"},
 			{Subject: "CN=QKD box CA", Issuer: "CN=QKD box CA", NotAfter: "2035-01-01", SHA256: "9E:44:B1:0C:7F:A2:63:D8:15:E9:3B:C7:50:2A:8F:D4:61:0B:EC:97:3A:56:F2:18:C4:7D:A9:0E:B3:65:21:F8"}}})
 	case "certs-trust":
-		lines("https://192.168.10.1/api/v1/keys presents:", "[1] CN=QKD box CA, issued by CN=QKD box CA, valid until 2035-01-01, SHA-256 "+req.Value, "(matches the fingerprint approved)", "box trusted")
+		lines("https://192.168.10.1/api/v1/keys presents:", "[1] CN=QKD box CA, issued by CN=QKD box CA, valid until 2035-01-01, SHA-256 "+req.Value, "(matches fingerprint approved)", "box trusted")
 	case "certs-import":
 		if len(req.Files) == 0 {
-			return end(errors.New("choose the files to import"))
+			return end(errors.New("choose files to import"))
 		}
 		lines("client certificate: CN=SAE_A", "issued by: CN=QKD box CA", "valid until: 2027-12-31", "trusted CA: CN=QKD box CA")
 	case "certs-request":
@@ -285,7 +285,7 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 		s.interval, s.next = d, s.activated.Add(d)
 		s.mu.Unlock()
 		lines(fmt.Sprintf("interval %s -> %s, radios parked after %s without a rotation (previous config kept as /etc/qkdkms/config.json.bak)", old, d, 3*d),
-			"service restarted", "set the same on the other Pi: sudo qkdkms interval "+req.Value)
+			"service restarted", "set same on other Pi: sudo qkdkms interval "+req.Value)
 	case "service":
 		s.mu.Lock()
 		switch req.Value {
@@ -358,7 +358,7 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 		data([]string{"/dev/serial/by-id/usb-Meshtastic_radio-1-if00", "/dev/serial/by-id/usb-Meshtastic_radio-2-if00"})
 	case "radio-info", "radio-scrub":
 		if active {
-			return end(errors.New("the service holds the radio: stop it first"))
+			return end(errors.New("service holds radio: stop it first"))
 		}
 		if req.Op == "radio-scrub" {
 			lines("radio !a3f09c12: random key written to flash", "radio rebooting, nothing of a QKD key is left")

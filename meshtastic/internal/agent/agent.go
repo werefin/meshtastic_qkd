@@ -209,7 +209,7 @@ func (a *Agent) onConnect(ctx context.Context, s *radio.Session) {
 	if blocked {
 		// whatever the channel holds is exposed, replace it with a key nobody has
 		if fp, err := a.writeSlot(ctx, s, agentproto.SlotQKD, randomKey()); err == nil {
-			a.log.Warn(logx.TagPSK, "channel %d parked on random key %s until the exposure is fixed", a.cfg.Channel, fp)
+			a.log.Warn(logx.TagPSK, "channel %d parked on random key %s until exposure is fixed", a.cfg.Channel, fp)
 		}
 		key = nil
 	}
@@ -427,7 +427,7 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 		if s == nil {
 			a.opMu.Unlock()
 			agentproto.Wipe(key)
-			return fail(errors.New("radio not connected, the key is held and will be written when it reconnects"))
+			return fail(errors.New("radio not connected, key is held and will be written when it reconnects"))
 		}
 		var fp string
 		var err error
@@ -472,7 +472,7 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 		a.hold(own, keyID)
 		s, err := a.waitSession(ctx, 10*time.Second)
 		if err != nil {
-			return fail(fmt.Errorf("%w, the key is held and will be written when it connects", err))
+			return fail(fmt.Errorf("%w, key is held and will be written when it connects", err))
 		}
 		key := a.heldCopy()
 		a.opMu.Lock()
@@ -529,7 +529,7 @@ func (a *Agent) Handle(ctx context.Context, c agentproto.Command) agentproto.Eve
 			port = radio.PortApp
 		case radio.PortText:
 			if c.Slot != agentproto.SlotQKD {
-				return fail(errors.New("channel text goes on the QKD channel only"))
+				return fail(errors.New("channel text goes on QKD channel only"))
 			}
 			port = radio.PortText
 		}
@@ -577,7 +577,7 @@ func (a *Agent) exposed() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.blocked) > 0 {
-		return fmt.Errorf("radio would leak the key, refusing: %s", strings.Join(a.blocked, "; "))
+		return fmt.Errorf("radio would leak key, refusing: %s", strings.Join(a.blocked, "; "))
 	}
 	return nil
 }
@@ -596,7 +596,7 @@ func (a *Agent) Shutdown(ctx context.Context) {
 		if err != nil {
 			a.log.Error(logx.TagPSK, "parking on exit: %v", err)
 		} else {
-			a.log.Info(logx.TagPSK, "parked on random key %s, no QKD key left in the radio", fp)
+			a.log.Info(logx.TagPSK, "parked on random key %s, no QKD key left in radio", fp)
 		}
 	}
 	if a.cfg.ParkOnExit && s != nil && a.cfg.Control >= 0 {
@@ -659,9 +659,9 @@ func (a *Agent) writeRaw(ctx context.Context, s *radio.Session, idx int32, raw, 
 		if err != nil {
 			select {
 			case <-s.Done():
-				return "", fmt.Errorf("radio dropped off the serial port during the write: it rebooted or was unplugged (%v)", err)
+				return "", fmt.Errorf("radio dropped off serial port during write: it rebooted or was unplugged (%v)", err)
 			default:
-				return "", fmt.Errorf("writing the key: %w", err)
+				return "", fmt.Errorf("writing key: %w", err)
 			}
 		}
 		if bytes.Equal(back.PSK, key) {
@@ -669,7 +669,7 @@ func (a *Agent) writeRaw(ctx context.Context, s *radio.Session, idx int32, raw, 
 		}
 		a.log.Warn(logx.TagPSK, "read back key %s, wrote %s, writing again", agentproto.Fingerprint(back.PSK), agentproto.Fingerprint(key))
 	}
-	return "", errors.New("radio did not take the key")
+	return "", errors.New("radio did not take key")
 }
 
 func (a *Agent) rewrite(slot string, ch radio.Channel, key []byte) ([]byte, error) {
@@ -699,7 +699,7 @@ func (a *Agent) settle(ctx context.Context, s *radio.Session, key []byte, keyID 
 	case <-ctx.Done():
 		return
 	case <-s.Done():
-		ev.Detail = fmt.Sprintf("radio dropped off the serial port within %s of the write, it rebooted or was unplugged", a.cfg.Settle)
+		ev.Detail = fmt.Sprintf("radio dropped off serial port within %s of write, it rebooted or was unplugged", a.cfg.Settle)
 		a.log.Error(logx.TagPSK, "key_ID %s: %s", keyID, ev.Detail)
 		a.cfg.Emit(ev)
 		return
@@ -715,16 +715,16 @@ func (a *Agent) settle(ctx context.Context, s *radio.Session, key []byte, keyID 
 	back, err := s.GetChannel(ctx, a.cfg.Channel)
 	switch {
 	case err != nil:
-		ev.Detail = "could not read the key back: " + err.Error()
+		ev.Detail = "could not read key back: " + err.Error()
 	case !bytes.Equal(back.PSK, key):
-		ev.Detail = fmt.Sprintf("radio now holds key %s, something else wrote the channel", agentproto.Fingerprint(back.PSK))
+		ev.Detail = fmt.Sprintf("radio now holds key %s, something else wrote channel", agentproto.Fingerprint(back.PSK))
 	default:
 		ev.OK = true
 		where := "RAM only, flash untouched"
 		if a.cfg.Storage == StorageFlash || !a.isTxOpen() {
 			where = "RAM and flash"
 		}
-		ev.Detail = fmt.Sprintf("no reboot, still held %s after the write, %s", a.cfg.Settle, where)
+		ev.Detail = fmt.Sprintf("no reboot, still held %s after write, %s", a.cfg.Settle, where)
 	}
 	if ev.OK {
 		a.log.Info(logx.TagOK, "key_ID %s: %s", keyID, ev.Detail)

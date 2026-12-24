@@ -70,7 +70,7 @@ func trusted(c *net.UnixConn) bool {
 func handleApp(ctx context.Context, c *net.UnixConn, node *link.Node, log *logx.Logger) {
 	defer c.Close()
 	if !trusted(c) {
-		log.Warn(logx.TagCfg, "application socket: refused a caller that is neither root nor the service user")
+		log.Warn(logx.TagCfg, "application socket: refused a caller that is neither root nor service user")
 		return
 	}
 	c.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -129,7 +129,7 @@ func dialApp(path string) (*net.UnixConn, error) {
 		if errors.Is(err, os.ErrPermission) {
 			return nil, errors.New("permission denied: run it with sudo")
 		}
-		return nil, fmt.Errorf("the service is not running? (%v)", err)
+		return nil, fmt.Errorf("service is not running? (%v)", err)
 	}
 	return c.(*net.UnixConn), nil
 }
@@ -137,7 +137,7 @@ func dialApp(path string) (*net.UnixConn, error) {
 func cmdSend(args []string) {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	path := fs.String("config", defaultConfig, "config file")
-	channel := fs.Bool("channel", false, "plain channel text, which phones with the Meshtastic app read too")
+	channel := fs.Bool("channel", false, "plain channel text, which phones with Meshtastic app read too")
 	fs.Parse(args)
 	text := strings.Join(fs.Args(), " ")
 	if text == "" {
@@ -151,16 +151,16 @@ func cmdSend(args []string) {
 	json.NewEncoder(c).Encode(appRequest{Op: "send", Text: text, Channel: *channel})
 	var r appReply
 	if err := json.NewDecoder(c).Decode(&r); err != nil {
-		die("no answer from the service: %v", err)
+		die("no answer from service: %v", err)
 	}
 	if !r.OK {
 		die("%s", r.Err)
 	}
 	if *channel {
-		fmt.Printf("sent as channel text under the QKD channel key of epoch %d\n", r.Epoch)
+		fmt.Printf("sent as channel text under QKD channel key of epoch %d\n", r.Epoch)
 		return
 	}
-	fmt.Printf("sent, AES-256-GCM under the application key of epoch %d, on the QKD channel\n", r.Epoch)
+	fmt.Printf("sent, AES-256-GCM under application key of epoch %d, on QKD channel\n", r.Epoch)
 }
 
 func cmdListen(args []string) {
@@ -178,7 +178,7 @@ func cmdListen(args []string) {
 	for {
 		var m link.AppMessage
 		if err := dec.Decode(&m); err != nil {
-			die("service closed the connection: %v", err)
+			die("service closed connection: %v", err)
 		}
 		fmt.Printf("%s %s %s: %s\n", m.At.Format("15:04:05"), m.From, m.Layer, m.Text)
 	}

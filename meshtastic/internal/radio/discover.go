@@ -61,7 +61,7 @@ func Resolve(device string) (string, error) {
 	if _, err := os.Stat("/dev/ttyACM0"); err == nil {
 		return "/dev/ttyACM0", nil
 	}
-	return "", fmt.Errorf("radio: no radio attached, check the USB cable and that the radio is powered")
+	return "", fmt.Errorf("radio: no radio attached, check USB cable and that radio is powered")
 }
 
 // ShortName is the last part of a by-id name, the USB serial, for log prefixes

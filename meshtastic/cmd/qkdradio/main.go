@@ -50,7 +50,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: qkdradio <command> [flags]
-  info    [-device auto] [-channel 0] [-json]   show what the radio holds, key check value only
+  info    [-device auto] [-channel 0] [-json]   show what radio holds, key check value only
   scrub   [-device auto] [-channel 0]           random key into flash, then REBOOT (decommissioning)
   list                                          attached serial devices
   agent   ...                                   started by qkdkms`)
@@ -59,16 +59,16 @@ func usage() {
 
 func runAgent(args []string) {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	device := fs.String("device", "auto", "serial device, auto picks the one attached radio")
-	channel := fs.Int("channel", 0, "channel index that carries the QKD key")
+	device := fs.String("device", "auto", "serial device, auto picks one attached radio")
+	channel := fs.Int("channel", 0, "channel index that carries QKD key")
 	name := fs.String("channel-name", "qkd", "name for a secondary QKD channel")
-	control := fs.Int("control", -1, "channel slot the two Pis coordinate on, -1 for none")
-	hops := fs.Uint("hops", 0, "hop limit of qkdkms broadcasts: 0 when the two radios are in direct range, 1-3 with relays between them")
+	control := fs.Int("control", -1, "channel slot two Pis coordinate on, -1 for none")
+	hops := fs.Uint("hops", 0, "hop limit of qkdkms broadcasts: 0 when two radios are in direct range, 1-3 with relays between them")
 	controlName := fs.String("control-name", "qkdctl", "its name")
 	storage := fs.String("storage", agent.StorageRAM, "ram: key in RAM only, no flash write, no reboot; flash: also saved to flash")
 	scrub := fs.Bool("scrub", true, "ram only: make sure flash never holds a QKD key")
 	stateDir := fs.String("state-dir", "", "where parking-key check values are kept")
-	park := fs.Bool("park-on-exit", true, "leave a random key in the radio when stopping")
+	park := fs.Bool("park-on-exit", true, "leave a random key in radio when stopping")
 	fs.Parse(args)
 
 	log := logx.New("RADIO", radio.ShortName(*device))
@@ -219,7 +219,7 @@ func runScrub(args []string) {
 	if err := s.CommitEdit(ctx); err != nil && err != radio.ErrNoReply && !strings.Contains(err.Error(), "dropped off") {
 		fatal(err)
 	}
-	log.Info(logx.TagOK, "channel %d scrubbed and committed to flash, the radio is rebooting", idx)
+	log.Info(logx.TagOK, "channel %d scrubbed and committed to flash, radio is rebooting", idx)
 }
 
 func fatal(err error) {

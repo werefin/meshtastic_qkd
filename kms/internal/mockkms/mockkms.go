@@ -329,7 +329,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	if p.stock < number*per {
 		up := p.linkUp
 		p.mu.Unlock()
-		msg := "keys exhausted, wait for the QKD link to distil more"
+		msg := "keys exhausted, wait for QKD link to distil more"
 		if !up {
 			msg = "QKD link down, key buffer empty"
 		}

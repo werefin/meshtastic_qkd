@@ -202,7 +202,7 @@ func (n *Node) Reapply() {
 	key := cur.channelKey()
 	defer agentproto.Wipe(key)
 	if err := n.radio.Apply(ctx, key, cur.id); err != nil {
-		n.log.Warn(logx.TagPSK, "handing key_ID %s to the restarted radio agent: %v", cur.id, err)
+		n.log.Warn(logx.TagPSK, "handing key_ID %s to restarted radio agent: %v", cur.id, err)
 	}
 }
 
@@ -213,7 +213,7 @@ func (n *Node) waitRadio(ctx context.Context) error {
 			return nil
 		}
 		if !logged {
-			n.log.Info(logx.TagCfg, "waiting for the radio")
+			n.log.Info(logx.TagCfg, "waiting for radio")
 			logged = true
 		}
 		select {
@@ -270,7 +270,7 @@ func (n *Node) openUDP(ctx context.Context) error {
 	n.udp, n.peerAddr = c, peer
 	go func() { <-ctx.Done(); c.Close() }()
 	go n.pumpUDP(ctx)
-	n.log.Info(logx.TagNet, "coordinating with %s over UDP %s (messages tagged under the QKD key, nothing secret on the wire)", peer, c.LocalAddr())
+	n.log.Info(logx.TagNet, "coordinating with %s over UDP %s (messages tagged under QKD key, nothing secret on wire)", peer, c.LocalAddr())
 	return nil
 }
 
@@ -443,7 +443,7 @@ func (n *Node) rotate(ctx context.Context) error {
 		for _, x := range keys {
 			agentproto.Wipe(x.Bytes)
 		}
-		return fmt.Errorf("the box's key_ID %q is too long to send over the radio", k.ID)
+		return fmt.Errorf("box's key_ID %q is too long to send over radio", k.ID)
 	}
 	key := k.Bytes
 	var appID string
@@ -471,9 +471,9 @@ func (n *Node) rotate(ctx context.Context) error {
 	case n.udp != nil:
 		via = "UDP link"
 	case inSync:
-		via = "radio's QKD channel, encrypted under the current key"
+		via = "radio's QKD channel, encrypted under current key"
 	}
-	n.log.Info(logx.TagKey, "epoch %d: enc_keys gave key_ID %s (%d bits, check value %s)%s, proposing over the %s",
+	n.log.Info(logx.TagKey, "epoch %d: enc_keys gave key_ID %s (%d bits, check value %s)%s, proposing over %s",
 		epoch, k.ID, len(key)*8, agentproto.Fingerprint(key), appNote(appID, appKey), via)
 
 	propose := wireMsg{Type: msgPropose, Epoch: epoch, KeyID: k.ID, AppKeyID: appID}
@@ -496,7 +496,7 @@ func (n *Node) rotate(ctx context.Context) error {
 			case f.msg.Type == msgAccept && f.msg.Epoch == epoch && f.msg.KeyID == k.ID && f.msg.AppKeyID == appID && nk.verify(f.msg, f.from):
 				accept, accepted = f, true
 			case f.msg.Type == msgAccept && f.msg.Epoch == epoch:
-				n.log.Error(logx.TagErr, "ACCEPT from %s fails the key confirmation: different key for this key_ID, or forged; ignored", nodeName(f.from))
+				n.log.Error(logx.TagErr, "ACCEPT from %s fails key confirmation: different key for this key_ID, or forged; ignored", nodeName(f.from))
 			case f.msg.Type == msgReject && f.msg.Epoch == epoch:
 				n.log.Warn(logx.TagRot, "slave %s reports it cannot take key_ID %s: %s (unauthenticated, details in slave's log)",
 					nodeName(f.from), k.ID, rejectName(f.msg.Code))
@@ -507,9 +507,9 @@ func (n *Node) rotate(ctx context.Context) error {
 		}
 	}
 	if !accepted {
-		return fmt.Errorf("no key confirmation for key_ID %s after 4 proposals: slave down, out of range, or its box lacks the key", k.ID)
+		return fmt.Errorf("no key confirmation for key_ID %s after 4 proposals: slave down, out of range, or its box lacks key", k.ID)
 	}
-	n.log.Info(logx.TagKey, "epoch %d: slave %s confirmed it holds the same key (via %s)", epoch, nodeName(accept.from), accept.slot)
+	n.log.Info(logx.TagKey, "epoch %d: slave %s confirmed it holds same key (via %s)", epoch, nodeName(accept.from), accept.slot)
 
 	select {
 	case <-prepDone:
@@ -533,7 +533,7 @@ func (n *Node) rotate(ctx context.Context) error {
 	activated = true
 	n.setInSync(false)
 	if ferr != nil {
-		return fmt.Errorf("epoch %d: local radio did not take key_ID %s: %w (held, written when the radio is back)", epoch, k.ID, ferr)
+		return fmt.Errorf("epoch %d: local radio did not take key_ID %s: %w (held, written when radio is back)", epoch, k.ID, ferr)
 	}
 	n.log.Info(logx.TagPSK, "epoch %d: radio switched to key_ID %s (check value %s)", epoch, k.ID, fp)
 
@@ -551,7 +551,7 @@ func (n *Node) rotate(ctx context.Context) error {
 			again := wireMsg{Type: msgSwitch, Epoch: epoch}
 			nk.seal(&again, self)
 			n.send(ctx, n.ctlSlot(), again) // slave may still be on the old key, repeat where it can hear
-			n.log.Warn(logx.TagAir, "epoch %d: no SWITCHED over the air under the new key yet, repeating SWITCH via %s", epoch, n.ctlSlot())
+			n.log.Warn(logx.TagAir, "epoch %d: no SWITCHED over air under new key yet, repeating SWITCH via %s", epoch, n.ctlSlot())
 		}
 	}
 	if !confirmed {
@@ -564,7 +564,7 @@ func (n *Node) rotate(ctx context.Context) error {
 		n.send(ctx, agentproto.SlotQKD, act)
 	}
 	n.ok(true)
-	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios in %s, slave answered over the air under the new key",
+	n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios in %s, slave answered over air under new key",
 		epoch, k.ID, time.Since(started).Round(time.Millisecond))
 	go n.refreshKMS(ctx)
 	return nil
@@ -616,7 +616,7 @@ func (n *Node) rotateBench(ctx context.Context) error {
 		appID, appKey = keys[1].ID, keys[1].Bytes
 	}
 	nk := newKey(epoch, k.ID, k.Bytes, appID, appKey)
-	n.log.Info(logx.TagKey, "epoch %d: key_ID %s from the box (%d bits, check value %s)%s, into every radio",
+	n.log.Info(logx.TagKey, "epoch %d: key_ID %s from box (%d bits, check value %s)%s, into every radio",
 		epoch, k.ID, len(k.Bytes)*8, agentproto.Fingerprint(k.Bytes), appNote(appID, appKey))
 	if err := n.radio.Prepare(ctx, k.Bytes, k.ID, uint64(epoch)); err != nil {
 		n.radio.Abort(context.Background())
@@ -626,7 +626,7 @@ func (n *Node) rotateBench(ctx context.Context) error {
 	_, ferr := n.radio.Fire(ctx)
 	n.activate(nk)
 	if ferr != nil {
-		return fmt.Errorf("epoch %d: a radio did not take key_ID %s: %w (held, written when the radio is back)", epoch, k.ID, ferr)
+		return fmt.Errorf("epoch %d: a radio did not take key_ID %s: %w (held, written when radio is back)", epoch, k.ID, ferr)
 	}
 	n.mu.Lock()
 	if f, ok := n.radio.(interface {
@@ -722,7 +722,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		if !nk.verify(m, f.from) {
 			n.lastBad = time.Now()
 			nk.wipe()
-			n.log.Error(logx.TagErr, "epoch %d: PROPOSE from %s fails the key confirmation for key_ID %s: different key, or forged; key discarded",
+			n.log.Error(logx.TagErr, "epoch %d: PROPOSE from %s fails key confirmation for key_ID %s: different key, or forged; key discarded",
 				m.Epoch, nodeName(f.from), m.KeyID)
 			n.fail(errors.New("key confirmation failed"))
 			n.reject(ctx, m, rejectConfirm)
@@ -741,7 +741,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		nk.seal(&acc, self)
 		n.accept = acc.encode()
 		n.sendRaw(ctx, f.slot, n.accept, "ACCEPT")
-		n.log.Info(logx.TagKey, "epoch %d: dec_keys gave key_ID %s (%d bits, check value %s)%s, master %s holds the same",
+		n.log.Info(logx.TagKey, "epoch %d: dec_keys gave key_ID %s (%d bits, check value %s)%s, master %s holds same",
 			m.Epoch, m.KeyID, len(k.Bytes)*8, agentproto.Fingerprint(k.Bytes), appNote(m.AppKeyID, appKey), nodeName(f.from))
 
 	case msgSwitch:
@@ -769,7 +769,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		fp, ferr := n.radio.Fire(ctx)
 		n.activate(p)
 		if ferr != nil {
-			n.log.Error(logx.TagPSK, "epoch %d: radio did not take key_ID %s: %v (held, written when the radio is back)", p.epoch, p.id, ferr)
+			n.log.Error(logx.TagPSK, "epoch %d: radio did not take key_ID %s: %v (held, written when radio is back)", p.epoch, p.id, ferr)
 			return
 		}
 		n.log.Info(logx.TagPSK, "epoch %d: radio switched to key_ID %s (check value %s)", p.epoch, p.id, fp)
@@ -785,7 +785,7 @@ func (n *Node) slaveHandle(ctx context.Context, f frame) {
 		n.mu.Unlock()
 		if cur != nil && m.Epoch == cur.epoch && f.slot == agentproto.SlotQKD && cur.verify(m, f.from) {
 			n.ok(true)
-			n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios, master answered over the air under the new key", cur.epoch, cur.id)
+			n.log.Info(logx.TagOK, "epoch %d: key_ID %s active on both radios, master answered over air under new key", cur.epoch, cur.id)
 		}
 	}
 }
@@ -875,7 +875,7 @@ func (n *Node) checkAge(ctx context.Context) {
 	n.mu.Unlock()
 	n.dropApp()
 	n.writeStatus()
-	n.log.Error(logx.TagPSK, "key_ID %s is %s old with no successful rotation: radio parked on a random key, link down until the next rotation (fail closed)",
+	n.log.Error(logx.TagPSK, "key_ID %s is %s old with no successful rotation: radio parked on a random key, link down until next rotation (fail closed)",
 		cur.id, time.Since(cur.at).Round(time.Second))
 }
 

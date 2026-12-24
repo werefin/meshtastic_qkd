@@ -24,9 +24,9 @@ import (
 func cmdCerts(args []string) {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, `usage: qkdkms certs <command>
-  request   [-force]                       new EC P-256 private key on this Pi and a CSR for the box's CA, CN = local SAE ID
-  import    [-p12-pass-file F] FILE...     install the signed certificate (and CA, key, or a .p12 bundle)
-  trust-kms [-yes] [-expect SHA256]        fetch the box's server certificate, show its fingerprint, trust it
+  request   [-force]                       new EC P-256 private key on this Pi and a CSR for box's CA, CN = local SAE ID
+  import    [-p12-pass-file F] FILE...     install signed certificate (and CA, key, or a .p12 bundle)
+  trust-kms [-yes] [-expect SHA256]        fetch box's server certificate, show its fingerprint, trust it
   show                                     what is installed
 `)
 		os.Exit(2)
@@ -34,9 +34,9 @@ func cmdCerts(args []string) {
 	fs := flag.NewFlagSet("certs", flag.ExitOnError)
 	path := fs.String("config", defaultConfig, "config file")
 	force := fs.Bool("force", false, "replace an existing private key")
-	passFile := fs.String("p12-pass-file", "", "file holding the PKCS#12 password; without it you are asked")
-	yes := fs.Bool("yes", false, "trust-kms: do not ask, the fingerprint is still printed")
-	expect := fs.String("expect", "", "trust-kms: trust only a CA with this SHA-256 fingerprint, the one you compared on the box")
+	passFile := fs.String("p12-pass-file", "", "file holding PKCS#12 password; without it you are asked")
+	yes := fs.Bool("yes", false, "trust-kms: do not ask, fingerprint is still printed")
+	expect := fs.String("expect", "", "trust-kms: trust only a CA with this SHA-256 fingerprint, one you compared on box")
 	fs.Parse(args[1:])
 	c := load(*path)
 	o := owner()
@@ -48,7 +48,7 @@ func cmdCerts(args []string) {
 			die("%v", err)
 		}
 		fmt.Printf("private key made on this Pi: %s (never leaves it)\n\n%s\n", filepath.Join(c.CertsDir, certs.ClientKey), csr)
-		fmt.Printf("Have the QKD box's CA sign %s for SAE %s (client authentication), then: sudo qkdkms certs import <signed.crt> [ca.crt]\n",
+		fmt.Printf("Have QKD box's CA sign %s for SAE %s (client authentication), then: sudo qkdkms certs import <signed.crt> [ca.crt]\n",
 			filepath.Join(c.CertsDir, certs.ClientCSR), c.KMS.LocalSAE)
 	case "import":
 		if err := importCerts(c, fs.Args(), *passFile, o); err != nil {
@@ -125,7 +125,7 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs
 	defer cancel()
 	chain, err := certs.FetchServerChain(ctx, c.KMS.URL, c.CertsDir)
 	if err != nil {
-		return fmt.Errorf("%w (is the Pi on the box's keys port?)", err)
+		return fmt.Errorf("%w (is Pi on box's keys port?)", err)
 	}
 	fmt.Printf("%s presents:\n", c.KMS.URL)
 	for i, cert := range chain {
@@ -133,9 +133,9 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs
 	}
 	anchor := chain[len(chain)-1]
 	if expect != "" && normFP(expect) != normFP(certs.Fingerprint(anchor)) {
-		return fmt.Errorf("the box now presents a CA with SHA-256 %s, not the %s you approved: nothing trusted", certs.Fingerprint(anchor), expect)
+		return fmt.Errorf("box now presents a CA with SHA-256 %s, not %s you approved: nothing trusted", certs.Fingerprint(anchor), expect)
 	}
-	fmt.Printf("\nTrust [%d] as the box's CA? Compare its SHA-256 with the one shown on the box first. ", len(chain)-1)
+	fmt.Printf("\nTrust [%d] as box's CA? Compare its SHA-256 with one shown on box first. ", len(chain)-1)
 	if !yes && expect == "" {
 		fmt.Print("[y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -143,7 +143,7 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs
 			return errors.New("not trusted")
 		}
 	} else if expect != "" {
-		fmt.Println("(matches the fingerprint approved)")
+		fmt.Println("(matches fingerprint approved)")
 	} else {
 		fmt.Println("(-yes)")
 	}
@@ -162,10 +162,10 @@ func trustKMS(c *config.Config, cfgPath string, yes bool, expect string, o certs
 		switch {
 		case len(leaf.DNSNames) > 0:
 			c.KMS.ServerName = leaf.DNSNames[0]
-			fmt.Printf("the certificate does not name %s, checking it as %s instead\n", u.Hostname(), c.KMS.ServerName)
+			fmt.Printf("certificate does not name %s, checking it as %s instead\n", u.Hostname(), c.KMS.ServerName)
 		default:
 			c.KMS.VerifyHostname = &f
-			fmt.Println("the certificate names no host or address, only its chain to the trusted CA is checked")
+			fmt.Println("certificate names no host or address, only its chain to trusted CA is checked")
 		}
 		if err := os.WriteFile(cfgPath, c.Marshal(), 0o640); err != nil {
 			return err
@@ -227,7 +227,7 @@ func checkClientCert(c *config.Config) error {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(c.CertsDir, certs.CACert)); err != nil {
-		return errors.New("no CA for the box's server certificate: sudo qkdkms certs trust-kms")
+		return errors.New("no CA for box's server certificate: sudo qkdkms certs trust-kms")
 	}
 	return nil
 }

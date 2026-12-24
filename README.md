@@ -16,7 +16,7 @@ One command per Pi, then everything else happens in a browser: setup, certificat
 sudo ./qkdkms ui                        # installs it, prints its address and a one-time code
 ```
 
-The Pi opens its own Wi-Fi, with no internet behind it, so the page works with every network down: join it from a laptop or phone, open `https://10.42.0.1`, type the code once and choose a password. The page is served over TLS 1.3 by a sandboxed, unprivileged process; a root helper does the privileged work from a fixed list of requests. No page shows a key, a key_ID or a check value.
+The Pi opens its own Wi-Fi, with no internet behind it, so the page works with every network down: join it from a laptop or phone, open `https://10.42.0.1`, type the one-time code. Each code signs in once within 15 minutes, `sudo qkdkms ui -code` prints another; there is no password. The page is served over TLS 1.3 by a sandboxed, unprivileged process; a root helper does the privileged work from a fixed list of requests. No page shows a key, a key_ID or a check value.
 
 Messages from the page go either to the other Pi only, under the second QKD key, or on the channel, where phones paired to the radios with the Meshtastic app read them and answer; their channel messages show on the page too.
 
