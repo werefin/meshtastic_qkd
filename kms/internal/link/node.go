@@ -345,11 +345,11 @@ func (n *Node) recv(ctx context.Context, deadline time.Time) (frame, bool) {
 	}
 }
 
-func (n *Node) send(ctx context.Context, slot string, m wireMsg) {
-	n.sendRaw(ctx, slot, m.encode(), msgNames[m.Type])
+func (n *Node) send(ctx context.Context, slot string, m wireMsg) error {
+	return n.sendRaw(ctx, slot, m.encode(), msgNames[m.Type])
 }
 
-func (n *Node) sendRaw(ctx context.Context, slot string, b []byte, what string) {
+func (n *Node) sendRaw(ctx context.Context, slot string, b []byte, what string) error {
 	var err error
 	if slot == slotUDP {
 		_, err = n.udp.WriteToUDP(append(binary.BigEndian.AppendUint32(nil, n.self()), b...), n.peerAddr)
@@ -359,6 +359,7 @@ func (n *Node) sendRaw(ctx context.Context, slot string, b []byte, what string) 
 	if err != nil {
 		n.log.Warn(logx.TagAir, "sending %s: %v", what, err)
 	}
+	return err
 }
 
 // ctlSlot is where coordination goes when the radios may not share a key: UDP if there is a peer, the radio's control channel otherwise
@@ -648,11 +649,26 @@ func (n *Node) rotateBench(ctx context.Context) error {
 
 // Slave
 
+const helloRetry = 5 * time.Second
+
 func (n *Node) runSlave(ctx context.Context) error {
 	n.log.Info(logx.TagRot, "waiting for master's proposals")
-	n.hello(ctx)
+	// radio busy or not there yet: HELLO again after helloRetry, backing off to a minute, until it goes out or master proposes
+	wait := helloRetry
+	var helloDue time.Time
+	sayHello := func() {
+		if n.hello(ctx) == nil {
+			helloDue, wait = time.Time{}, helloRetry
+			return
+		}
+		helloDue, wait = time.Now().Add(wait), min(2*wait, time.Minute)
+	}
+	sayHello()
 	for {
 		deadline := time.Now().Add(time.Minute)
+		if !helloDue.IsZero() && helloDue.Before(deadline) {
+			deadline = helloDue
+		}
 		if n.next != nil && n.nextUntil.Before(deadline) {
 			deadline = n.nextUntil
 		}
@@ -664,7 +680,13 @@ func (n *Node) runSlave(ctx context.Context) error {
 		if n.next != nil && time.Now().After(n.nextUntil) {
 			n.log.Warn(logx.TagRot, "epoch %d: no SWITCH from master, key_ID %s dropped", n.next.epoch, n.next.id)
 			n.dropNext()
-			n.hello(ctx)
+			sayHello()
+		}
+		if ok && f.msg.Type == msgPropose {
+			helloDue, wait = time.Time{}, helloRetry // master is rotating: a late HELLO would only start another rotation
+		}
+		if !helloDue.IsZero() && !time.Now().Before(helloDue) {
+			sayHello()
 		}
 		if ok {
 			n.slaveHandle(ctx, f)
@@ -806,7 +828,7 @@ func (n *Node) reject(ctx context.Context, m wireMsg, code byte) {
 }
 
 // hello tells master which key this radio holds, tagged under it so a match cannot be faked; no key, no tag
-func (n *Node) hello(ctx context.Context) {
+func (n *Node) hello(ctx context.Context) error {
 	n.mu.Lock()
 	cur, parked := n.cur, n.parked
 	n.mu.Unlock()
@@ -817,7 +839,7 @@ func (n *Node) hello(ctx context.Context) {
 			h.Epoch, h.KeyID = 0, ""
 		}
 	}
-	n.send(ctx, n.ctlSlot(), h)
+	return n.send(ctx, n.ctlSlot(), h)
 }
 
 func (n *Node) dropNext() {
@@ -946,7 +968,7 @@ func (n *Node) refreshKMS(ctx context.Context) {
 	n.writeStatus()
 }
 
-// Persistent state: the epoch counter and current key_ID, never a key
+// Persistent state: epoch counter and current key_ID, never a key
 
 type persisted struct {
 	Epoch uint32 `json:"epoch"`

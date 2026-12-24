@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
@@ -115,6 +116,7 @@ type fakeRadio struct {
 	pending []byte
 	fires   int
 	parked  bool
+	busy    int // sends refused as "radio not connected", as while the agent scrubs at start
 	rx      chan agentproto.Event
 }
 
@@ -167,6 +169,11 @@ func (r *fakeRadio) SetControl(_ context.Context, key []byte) error {
 }
 func (r *fakeRadio) Send(_ context.Context, slot string, port uint32, payload []byte) error {
 	r.mu.Lock()
+	if r.busy > 0 {
+		r.busy--
+		r.mu.Unlock()
+		return errors.New("radio not connected")
+	}
 	key := r.qkd
 	if slot == agentproto.SlotControl {
 		key = r.ctrl
@@ -414,6 +421,26 @@ func TestSlaveRestartResyncs(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	go func() { defer close(done); s2.Run(ctx) }()
 	waitFor(t, 15*time.Second, "resync", func() bool { return s2.currentID() != "" && s2.currentID() == p.m.currentID() })
+	sameKeys(t, p)
+}
+
+// Slave started while its radio is still busy: HELLO goes out on retry, master rotates without waiting an interval
+func TestSlaveHelloRetriedWhileRadioBusy(t *testing.T) {
+	b := &boxes{store: map[string][]byte{}}
+	p := startPair(t, b, false, time.Hour)
+	waitFor(t, 10*time.Second, "first rotation", func() bool { return fires(p.sr) >= 1 && p.m.isInSync() })
+
+	p.stopSlave()
+	p.sr.Park(context.Background())
+	p.sr.mu.Lock()
+	p.sr.busy = 1
+	p.sr.mu.Unlock()
+	s2 := New(p.sopt, slaveBox{b}, p.sr, logx.Discard())
+	ctx, cancel := context.WithCancel(p.ctx)
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
+	go func() { defer close(done); s2.Run(ctx) }()
+	waitFor(t, 15*time.Second, "resync after retried HELLO", func() bool { return s2.currentID() != "" && s2.currentID() == p.m.currentID() })
 	sameKeys(t, p)
 }
 
