@@ -8,6 +8,10 @@ Each building has a QKD box, linked to the other building's box by the QKD fiber
 
 The two Pis share no network: they agree on each key over the radio itself. The key goes into the radio's RAM, so there is no reboot and no flash write, and the key is gone at power-off. The radios keep stock Meshtastic firmware; nothing is installed on them.
 
+### Without a QKD box
+
+`padkms` stands in for the boxes with a one-time pad: true random keys from a Pi's hardware noise generator, carried by USB stick to both Pis and served to `qkdkms` over ETSI 014 on localhost, every key used once and then wiped. A 1 GiB pad lasts about 64 years at one rotation every 2 minutes. See [deploy.md](deploy.md#without-a-qkd-box-one-time-pad).
+
 ### Web interface
 
 One command per Pi, then everything else happens in a browser: setup, certificates, the rotation interval, the service, the radio, the check, the log and messages to the other Pi.
@@ -46,7 +50,7 @@ Only key_IDs travel, never keys. From the second rotation on, PROPOSE travels en
 | folder | note |
 |---|---|
 | `meshtastic/` | `qkdradio`: talks to the radio over USB, writes keys into its RAM, rewrites them after a radio reboot |
-| `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup, web interface; `mockkms`: a simulated pair of QKD boxes for testing |
+| `kms/` | `qkdkms`: keys from the QKD box, agreement with the other Pi, certificates, setup, web interface; `padkms`: one-time pad keys when no QKD box is at hand; `mockkms`: a simulated pair of QKD boxes for testing |
 | `internal/` | shared by both |
 
 ### Commands
@@ -60,6 +64,7 @@ sudo qkdkms status                      # current key, last rotation, the other 
 sudo qkdkms interval 5m                 # rotate every 5 minutes instead of 2, same on both Pis
 sudo qkdkms send "hello"                # application message to the other Pi
 sudo qkdkms listen                      # messages from the other Pi
+sudo padkms status                      # one-time pad: keys left, years left
 go test -race ./...
 go run ./kms/internal/webui/preview     # web interface against a simulated Pi, https://localhost:8443
 ```

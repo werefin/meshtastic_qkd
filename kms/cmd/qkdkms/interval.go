@@ -42,7 +42,7 @@ func cmdInterval(args []string) {
 	} else if err != nil {
 		die("%v", err)
 	}
-	fmt.Printf("interval %s -> %s, %s (previous config kept as %s.bak)\n", old, d, failClosedText(c.KeyMaxAge()), *path)
+	fmt.Printf("interval %s --> %s, %s (previous config kept as %s.bak)\n", old, d, failClosedText(c.KeyMaxAge()), *path)
 	if serviceActive() {
 		run("systemctl", "restart", "qkdkms")
 		fmt.Println("service restarted")

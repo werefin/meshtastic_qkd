@@ -284,7 +284,7 @@ func (s *sim) Do(ctx context.Context, req *webui.Request, fn func(webui.Event) e
 		old := s.interval
 		s.interval, s.next = d, s.activated.Add(d)
 		s.mu.Unlock()
-		lines(fmt.Sprintf("interval %s -> %s, radios parked after %s without a rotation (previous config kept as /etc/qkdkms/config.json.bak)", old, d, 3*d),
+		lines(fmt.Sprintf("interval %s --> %s, radios parked after %s without a rotation (previous config kept as /etc/qkdkms/config.json.bak)", old, d, 3*d),
 			"service restarted", "set same on other Pi: sudo qkdkms interval "+req.Value)
 	case "service":
 		s.mu.Lock()

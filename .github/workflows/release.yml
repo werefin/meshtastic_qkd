@@ -43,7 +43,7 @@ jobs:
           mkdir -p release
           for a in arm64 armv6 amd64; do
             SKIP_TESTS=1 ./build.sh "$a"
-            tar -C "dist/$a" -czf "release/meshtastic_qkd_${TAG}_linux_${a}.tar.gz" qkdkms qkdradio mockkms SHA256SUMS
+            tar -C "dist/$a" -czf "release/meshtastic_qkd_${TAG}_linux_${a}.tar.gz" qkdkms qkdradio padkms mockkms SHA256SUMS
           done
           (cd release && sha256sum ./*.tar.gz > SHA256SUMS)
       - name: Sign build provenance

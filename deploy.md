@@ -32,7 +32,7 @@ Same region, preset and channel name on both radios.
 ### Build, on the laptop
 
 ```bash
-./build.sh            # dist/arm64: qkdkms, qkdradio, mockkms, SHA256SUMS
+./build.sh            # dist/arm64: qkdkms, qkdradio, padkms, mockkms, SHA256SUMS
 ./build.sh amd64      # mockkms for the laptop
 ```
 
@@ -53,6 +53,43 @@ curl -X POST 127.0.0.1:8080/eve         # eavesdropper on the fiber: no more key
 curl -X POST 127.0.0.1:8080/link/up     # fiber back: radios re-key by themselves
 curl 127.0.0.1:8080/status
 ```
+
+### Without a QKD box: one-time pad
+
+`padkms` stands in for the two boxes when no QKD link is at hand. One Pi turns its hardware noise generator into a pad of true random keys, once; a USB stick carries the same pad to both Pis; each Pi serves its copy to `qkdkms` over ETSI GS QKD 014 on localhost, with mutual TLS 1.3. The master's `enc_keys` takes the next unused keys, the slave's `dec_keys` takes exactly the keys the master named, and every key is wiped from the pad once used. The keys never cross a network, so their secrecy is information-theoretic, as with a one-time pad, as long as the stick never leaves your hands.
+
+Raw bytes from `/dev/hwrng` pass the NIST SP 800-90B repetition count and adaptive proportion tests, 64 of them are condensed into each 256-bit key with SHA3-256, and the result is mixed with the kernel's generator, so each key is at least as random as the better of the two sources. A rotation uses two keys, one for the radio and one for messages:
+
+| pad | keys | at one rotation every 2 minutes | every 10 minutes |
+|---|---|---|---|
+| `-size 256M` | 8 million | about 16 years | about 80 years |
+| `-size 1G`, the default | 33 million | about 64 years | about 319 years |
+
+On the Pi that makes the pad, with a USB stick in it (Raspberry Pi OS Lite does not mount sticks by itself):
+
+```bash
+lsblk                                           # the stick, e.g. sda1
+sudo mount /dev/sda1 /mnt
+sudo ./padkms gen -master sae-1 -slave sae-2 -out /mnt/pad.qkdpad
+sudo umount /mnt
+```
+
+How long it takes depends on the Pi's noise generator; `gen` shows its speed and the time left. Then on each Pi, with the stick:
+
+```bash
+sudo mount /dev/sda1 /mnt
+sudo ./padkms setup -pad /mnt/pad.qkdpad -sae sae-1      # sae-2 on the other Pi
+sudo umount /mnt
+```
+
+`setup` copies the pad into `/var/lib/padkms`, makes local certificates (EC P-256, the CA key is never stored), installs a sandboxed service that listens on 127.0.0.1:8014 only, and prints the line that points `qkdkms` at it:
+
+```bash
+sudo ./qkdkms setup -role master -kms https://127.0.0.1:8014/api/v1/keys -local-sae sae-1 -remote-sae sae-2 \
+  -certs /etc/padkms/client.crt,/etc/padkms/client.key,/etc/padkms/ca.crt -require-pq
+```
+
+`sudo padkms status` shows the keys left. Loading the same pad again never brings back a key this Pi already used. Once both Pis have the pad, lock the stick away or destroy it: flash memory keeps copies after deleting, on the stick and on the SD cards alike. To go back to a QKD box, run `qkdkms setup` again with its `-kms` and `-certs`.
 
 ### Set up each Pi from the browser
 
@@ -168,6 +205,8 @@ Give both Pis the same interval. Each parks its radio on a random key after thre
 | `KMS answered 401` | certificate CN is not the SAE the box expects |
 | `KMS answered 503` | box has no keys, QKD link down |
 | radio not reachable | USB cable, hub power, `qkdradio list` |
+| `pad exhausted` | make a new pad with `padkms gen` and load it on both Pis |
+| `key not found` from `padkms` | the two Pis hold different pads, or the key was already used |
 | `operation not permitted` opening the radio | its USB driver loaded after the service started: `sudo systemctl restart qkdkms`; setup makes it load at every boot |
 | `REFUSING to key this radio` | the line names the setting and the CLI command that fixes it |
 | `no key confirmation after 4 proposals` | other Pi down, out of range, different region, preset or channel name |

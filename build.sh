@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Pi binaries and mockkms, static, into dist/<arch>: ./build.sh [arm64|armv6|amd64], arm64 by default
+# Builds the Pi binaries, padkms and mockkms, static, into dist/<arch>: ./build.sh [arm64|armv6|amd64], arm64 by default
 # SKIP_TESTS=1 skips vet and tests (CI runs them once before building every arch)
 
 set -euo pipefail
@@ -23,8 +23,9 @@ out="dist/$arch"
 rm -rf "$out" && mkdir -p "$out"
 go build -trimpath -buildvcs=true -ldflags "-s -w" -o "$out/qkdkms" ./kms/cmd/qkdkms
 go build -trimpath -buildvcs=true -ldflags "-s -w" -o "$out/qkdradio" ./meshtastic/cmd/qkdradio
+go build -trimpath -buildvcs=true -ldflags "-s -w" -o "$out/padkms" ./kms/cmd/padkms
 go build -trimpath -buildvcs=true -ldflags "-s -w" -o "$out/mockkms" ./kms/cmd/mockkms
-(cd "$out" && sha256sum qkdkms qkdradio mockkms > SHA256SUMS)
+(cd "$out" && sha256sum qkdkms qkdradio padkms mockkms > SHA256SUMS)
 
 echo
 ls -la "$out"

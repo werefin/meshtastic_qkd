@@ -34,7 +34,7 @@ type Options struct {
 	Listen     string // UDP listen address when Peer is set
 	Interval   time.Duration
 	MaxKeyAge  time.Duration // park the radio when no rotation succeeded for this long, 0 never
-	Confirm    bool          // master sends ACTIVE, proving master-->slave under the new key too
+	Confirm    bool          // master sends ACTIVE, proving master --> slave under the new key too
 	AppLayer   bool          // master: fetch a second key per rotation for application messages (AES-256-GCM)
 	Hops       int           // hop limit of the radios' broadcasts: 0 direct range, more with relays, scales the waits
 	HelloGap   time.Duration // HELLO from slave starts a rotation at most this often, so forged HELLOs cannot drain the box; 0 means 1m

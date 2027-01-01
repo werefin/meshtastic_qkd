@@ -352,7 +352,7 @@ func (k *kme) encKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	p.issued += number
 	stock := p.stock
 	p.mu.Unlock()
-	k.pair.cfg.Log.Info(logx.TagKey, "%s: enc_keys %s-->%s, %d x %d bits, key_ID %v, key buffer %d", k.id, caller, k.peerSAE, number, size, ids, stock)
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: enc_keys %s --> %s, %d x %d bits, key_ID %v, key buffer %d", k.id, caller, k.peerSAE, number, size, ids, stock)
 	writeJSON(w, 200, map[string]any{"keys": keys})
 }
 
@@ -405,7 +405,7 @@ func (k *kme) decKeys(w http.ResponseWriter, r *http.Request, caller string) {
 	}
 	p.fetched += len(ids)
 	p.mu.Unlock()
-	k.pair.cfg.Log.Info(logx.TagKey, "%s: dec_keys %s<--%s, key_ID %v delivered and deleted", k.id, caller, master, ids)
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: dec_keys %s <-- %s, key_ID %v delivered and deleted", k.id, caller, master, ids)
 	writeJSON(w, 200, map[string]any{"keys": keys})
 }
 
@@ -457,7 +457,7 @@ func (k *kme) skipNewKey(w http.ResponseWriter, r *http.Request, caller string) 
 	p.reserved[id] = reservation{master: caller, slave: k.peerSAE, key: key, at: time.Now()}
 	p.issued++
 	p.mu.Unlock()
-	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s-->%s, %d bits, keyId %s", k.id, caller, k.peerSAE, size, id)
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s --> %s, %d bits, keyId %s", k.id, caller, k.peerSAE, size, id)
 	writeJSON(w, 200, map[string]string{"keyId": id, "key": hex.EncodeToString(key)})
 }
 
@@ -475,7 +475,7 @@ func (k *kme) skipGetKey(w http.ResponseWriter, r *http.Request, caller string) 
 	delete(p.reserved, id)
 	p.fetched++
 	p.mu.Unlock()
-	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s<--%s, keyId %s delivered and deleted", k.id, caller, master, id)
+	k.pair.cfg.Log.Info(logx.TagKey, "%s: SKIP key %s <-- %s, keyId %s delivered and deleted", k.id, caller, master, id)
 	writeJSON(w, 200, map[string]string{"keyId": id, "key": hex.EncodeToString(res.key)})
 }
 
